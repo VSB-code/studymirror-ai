@@ -1,0 +1,1 @@
+"""StudyMirror AI backend application."""

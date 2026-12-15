@@ -1,0 +1,110 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-scale: 1;
+}
+
+html {
+  font-size: calc(16px * var(--font-scale));
+  scroll-behavior: smooth;
+}
+
+/* OpenDyslexic Accessibility Mode */
+.font-dyslexic,
+.font-dyslexic * {
+  font-family: "OpenDyslexic", sans-serif !important;
+  letter-spacing: 0.04em;
+  word-spacing: 0.12em;
+  line-height: 1.8;
+}
+
+/* High Contrast Mode */
+.high-contrast body {
+  background: #000 !important;
+  color: #fff !important;
+}
+
+.high-contrast .bg-white,
+.high-contrast .bg-slate-50 {
+  background-color: #0b0f19 !important;
+  color: #f8fafc !important;
+}
+
+.high-contrast .border-slate-200,
+.high-contrast .border-slate-300 {
+  border-color: #475569 !important;
+}
+
+/* Reduced Motion Mode */
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.001ms !important;
+  transition-duration: 0.001ms !important;
+}
+
+/* Accessible focus rings */
+:focus-visible {
+  outline: 2px solid #4f46e5;
+  outline-offset: 2px;
+}
+
+/* Markdown styling for RAG answers */
+.rag-markdown p {
+  margin-bottom: 0.6rem;
+  line-height: 1.7;
+}
+
+.rag-markdown ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  margin-bottom: 0.6rem;
+}
+
+.rag-markdown ol {
+  list-style: decimal;
+  padding-left: 1.25rem;
+  margin-bottom: 0.6rem;
+}
+
+.rag-markdown code {
+  background: #1e293b;
+  color: #e2e8f0;
+  padding: 0.1rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.85em;
+}
+
+.rag-markdown pre {
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  overflow-x: auto;
+  margin: 0.5rem 0;
+}
+
+.rag-markdown strong {
+  font-weight: 700;
+  color: #1e1b4b;
+}
+
+/* Print-friendly Exam Sprint */
+@media print {
+  aside,
+  header,
+  form,
+  button {
+    display: none !important;
+  }
+  main {
+    max-width: 100% !important;
+    padding: 0 !important;
+  }
+  .print-day-card {
+    break-inside: avoid;
+    border: 1px solid #cbd5e1 !important;
+  }
+}
