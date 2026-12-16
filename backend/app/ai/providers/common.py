@@ -18,7 +18,13 @@ def schema_instruction(schema: type[BaseModel]) -> str:
 def parse_structured_text(text: str, schema: type[T]) -> T:
     cleaned = text.strip()
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", cleaned, flags=re.IGNORECASE)
-    return schema.model_validate_json(cleaned)
+    try:
+        return schema.model_validate_json(cleaned)
+    except Exception:
+        match = re.search(r"(\{.*\}|\[.*\])", cleaned, flags=re.DOTALL)
+        if not match:
+            raise
+        return schema.model_validate_json(match.group(1))
 
 
 def parse_structured_value(value: object, schema: type[T]) -> T:

@@ -100,13 +100,14 @@ async def generate_structured_with_metadata(
                     raise
                 except Exception as exc:
                     http_status = get_http_status_code(exc)
-                    failures.append(f"{name}:{type(exc).__name__}:{http_status or 'no_http_status'}")
+                    failures.append(f"{name}:{type(exc).__name__}:{http_status or 'no_http_status'}:{exc!r}")
                     logger.warning(
-                        "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s",
+                        "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s error=%r",
                         name,
                         selected_model,
                         type(exc).__name__,
                         http_status,
+                        exc,
                     )
     except TimeoutError as exc:
         logger.warning("AI provider orchestration exceeded its total deadline")

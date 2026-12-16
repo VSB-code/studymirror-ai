@@ -26,6 +26,7 @@ async def generate(
         response_mime_type="application/json",
         response_schema=response_schema,
         temperature=temperature,
+        max_output_tokens=4096,
     )
     response = await client.aio.models.generate_content(
         model=model or settings.GEMINI_CHAT_MODEL,

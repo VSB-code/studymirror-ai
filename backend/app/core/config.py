@@ -19,7 +19,7 @@ class Settings(BaseSettings):
     MISTRAL_API_KEY: str = ""
     AI_PRIMARY_PROVIDER: str = "gemini"
     AI_FALLBACK_PROVIDERS: str = "openai,anthropic,mistral"
-    AI_PROVIDER_TIMEOUT_SECONDS: float = Field(default=40, gt=0)
+    AI_PROVIDER_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
     AI_ORCHESTRATION_TIMEOUT_SECONDS: float = Field(default=85, gt=0)
 
     GEMINI_CHAT_MODEL: str = "gemini-3.8-flash"
@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     EMBED_QUERY_TIMEOUT_SECONDS: float = Field(default=15, gt=0)
     EMBED_MAX_ATTEMPTS: int = Field(default=2, ge=1, le=4)
 
-    LLM_TIMEOUT_SECONDS: float = Field(default=40, gt=0)
+    LLM_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
     LLM_MAX_ATTEMPTS: int = Field(default=2, ge=1, le=4)
     RAG_REQUEST_TIMEOUT_SECONDS: float = Field(default=85, gt=0)
     CHAT_RETRIEVAL_TIMEOUT_SECONDS: float = Field(default=20, gt=0)

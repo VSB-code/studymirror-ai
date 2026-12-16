@@ -19,9 +19,9 @@ api_app.include_router(api_router)
 
 @api_app.exception_handler(AIProviderUnavailable)
 async def handle_ai_provider_unavailable(
-    request: Request, _exc: AIProviderUnavailable
+    request: Request, exc: AIProviderUnavailable
 ) -> JSONResponse:
-    logger.warning("AI generation unavailable for %s %s", request.method, request.url.path)
+    logger.warning("AI generation unavailable for %s %s: %r", request.method, request.url.path, exc)
     return JSONResponse(
         status_code=503,
         content={
