@@ -8,6 +8,7 @@ from app.ai.embeddings.embedder import embed_texts
 from app.ai.ingestion.chunker import chunk_pages
 from app.ai.ingestion.pdf_parser import extract_pages_from_bytes
 from app.core.config import settings
+from app.core.public_errors import safe_document_error_message
 from app.db.session import AsyncSessionLocal
 from app.learning.topic_analyzer import assign_chunks_to_topics, extract_topics
 from app.models.chunk import Chunk
@@ -44,7 +45,8 @@ async def _mark_document_failed(db: AsyncSession, document_id: int, message: str
     if failed_document is None:
         return
     failed_document.status = "failed"
-    failed_document.error_message = message.replace("\x00", "")[:500]
+    safe_message = safe_document_error_message(message)
+    failed_document.error_message = (safe_message or "PDF indexing failed.")[:500]
     await db.commit()
 
 

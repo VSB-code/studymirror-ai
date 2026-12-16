@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.v1.auth import get_current_user
+from app.core.public_errors import safe_document_error_message
 from app.db.session import get_db
 from app.models.document import Document
 from app.models.chunk import Chunk
@@ -116,7 +117,7 @@ async def get_document_stats(
         "chunk_count": document.chunk_count,
         "actual_chunks": actual_chunks,
         "embedded_chunks": embedded_chunks,
-        "error_message": document.error_message,
+        "error_message": safe_document_error_message(document.error_message),
     }
 
 

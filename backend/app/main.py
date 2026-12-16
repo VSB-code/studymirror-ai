@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+import logging
+
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
@@ -7,28 +9,21 @@ from app.api.router import api_router
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 
+logger = logging.getLogger(__name__)
 
-app = FastAPI(title=settings.APP_NAME)
+api_app = FastAPI(title=settings.APP_NAME)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.cors_origin_list,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
-app.include_router(api_router)
+api_app.include_router(api_router)
 
 
-@app.get("/health")
+@api_app.get("/health")
 async def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/health/ready")
+@api_app.get("/health/ready")
 async def readiness() -> JSONResponse:
-    """Check required external services before routing traffic to this instance."""
+    """Check dependencies and the schema required to serve application traffic."""
     components = {
         "database": "error",
         "pgvector": "error",
@@ -43,6 +38,15 @@ async def readiness() -> JSONResponse:
                 text("SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector')")
             )
             components["pgvector"] = "ok" if extension.scalar() else "missing"
+            profile_column = await session.execute(
+                text(
+                    "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+                    "WHERE table_schema = current_schema() "
+                    "AND table_name = 'chunks' AND column_name = 'embedding_profile')"
+                )
+            )
+            if not profile_column.scalar():
+                components["database"] = "schema_out_of_date"
     except Exception:
         # Do not return database URLs or driver errors in a public health response.
         components["database"] = "error"
@@ -52,3 +56,24 @@ async def readiness() -> JSONResponse:
         status_code=200 if ready else 503,
         content={"status": "ready" if ready else "not_ready", "components": components},
     )
+
+
+@api_app.exception_handler(Exception)
+async def handle_unexpected_error(request: Request, _exc: Exception) -> JSONResponse:
+    """Return a safe JSON error; detailed exceptions stay in server logs."""
+    logger.exception("Unhandled API error for %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error. Check backend logs if this continues."},
+    )
+
+
+# Keep CORS outside FastAPI's ServerErrorMiddleware so error responses also
+# receive the configured CORS headers instead of looking like network failures.
+app = CORSMiddleware(
+    app=api_app,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
