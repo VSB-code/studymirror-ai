@@ -5,6 +5,8 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
+import httpx
+
 T = TypeVar("T")
 logger = logging.getLogger(__name__)
 
@@ -78,7 +80,7 @@ def is_transient_error(exc: Exception) -> bool:
     if get_http_status_code(exc) in {408, 500, 502, 503, 504}:
         return True
 
-    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+    if isinstance(exc, (httpx.TransportError, TimeoutError, ConnectionError, OSError)):
         return True
 
     message = str(exc).lower()

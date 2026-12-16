@@ -10,7 +10,6 @@ from app.ai.retry import (
     call_with_retry,
     get_http_status_code,
     is_provider_cooling_down,
-    mark_provider_cooling_down,
 )
 from app.core.config import settings
 
@@ -83,9 +82,10 @@ async def generate_structured_with_metadata(
     failures: list[str] = []
     # Providers on a quota cooldown are skipped entirely; only use them if every
     # configured provider is in cooldown.
-    ordered = _provider_order()
-    active = [name for name in ordered if not is_provider_cooling_down(name)]
-    candidates = active or ordered
+    active = [name for name in available if not is_provider_cooling_down(name)]
+    # If every configured provider is cooling down, try the configured set as a
+    # last resort. Never invoke providers that do not have API keys configured.
+    candidates = active or available
     try:
         async with asyncio.timeout(settings.AI_ORCHESTRATION_TIMEOUT_SECONDS):
             for name in candidates:

@@ -20,7 +20,7 @@ class Settings(BaseSettings):
     GROQ_API_KEY: str = ""
     OPENROUTER_API_KEY: str = ""
     AI_PRIMARY_PROVIDER: str = "gemini"
-    AI_FALLBACK_PROVIDERS: str = "openai,anthropic,mistral,groq"
+    AI_FALLBACK_PROVIDERS: str = "openai,anthropic,mistral,groq,openrouter"
     AI_PROVIDER_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
     AI_ORCHESTRATION_TIMEOUT_SECONDS: float = Field(default=85, gt=0)
 

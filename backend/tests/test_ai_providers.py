@@ -1,0 +1,120 @@
+import httpx
+import pytest
+from pydantic import BaseModel
+
+from app.ai.generation import llm
+from app.ai.providers import openai_compatible
+from app.ai.providers.base import ProviderResult
+from app.ai.providers.groq import GroqFallbackProvider
+from app.ai.retry import get_http_status_code, is_quota_or_rate_limit
+
+
+class SampleResponse(BaseModel):
+    answer: str
+
+
+@pytest.mark.asyncio
+async def test_groq_provider_validates_json_and_returns_usage():
+    response = httpx.Response(
+        200,
+        json={
+            "choices": [{"message": {"content": '{"answer":"ready"}'}}],
+            "usage": {"prompt_tokens": 12, "completion_tokens": 3},
+        },
+        request=httpx.Request("POST", GroqFallbackProvider.endpoint),
+    )
+
+    class FakeClient:
+        async def post(self, *_args, **_kwargs):
+            return response
+
+        async def aclose(self):
+            return None
+
+    provider = GroqFallbackProvider(api_key="test-key")
+    await provider._client.aclose()
+    provider._client = FakeClient()
+    try:
+        result = await provider.generate_structured(prompt="answer", response_schema=SampleResponse)
+    finally:
+        await provider.aclose()
+
+    assert result.value == SampleResponse(answer="ready")
+    assert result.provider == "groq"
+    assert result.input_tokens == 12
+    assert result.output_tokens == 3
+
+
+@pytest.mark.asyncio
+async def test_openai_compatible_adapter_preserves_429_status(monkeypatch):
+    response = httpx.Response(
+        429,
+        request=httpx.Request("POST", "https://openrouter.ai/api/v1/chat/completions"),
+    )
+
+    class FakeClient:
+        def __init__(self, **_kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def post(self, *_args, **_kwargs):
+            return response
+
+    monkeypatch.setattr(openai_compatible.httpx, "AsyncClient", FakeClient)
+    with pytest.raises(httpx.HTTPStatusError) as error:
+        await openai_compatible.generate_chat_completions(
+            prompt="hello",
+            response_schema=SampleResponse,
+            system_instruction=None,
+            model="test-model",
+            temperature=0.2,
+            endpoint="https://openrouter.ai/api/v1/chat/completions",
+            api_key="test-key",
+            provider="openrouter",
+        )
+
+    assert get_http_status_code(error.value) == 429
+    assert is_quota_or_rate_limit(error.value)
+
+
+@pytest.mark.asyncio
+async def test_cooldown_fallback_never_calls_unconfigured_provider(monkeypatch):
+    calls = []
+
+    async def configured_provider(**_kwargs):
+        calls.append("configured")
+        raise ValueError("provider unavailable")
+
+    async def missing_key_provider(**_kwargs):
+        calls.append("missing-key")
+        return ProviderResult(
+            value=SampleResponse(answer="unexpected"),
+            provider="missing-key",
+            model="test-model",
+        )
+
+    monkeypatch.setattr(
+        llm,
+        "_PROVIDERS",
+        {
+            "configured": (configured_provider, lambda: "configured-key", "test-model"),
+            "missing": (missing_key_provider, lambda: "", "test-model"),
+        },
+    )
+    monkeypatch.setattr(llm.settings, "AI_PRIMARY_PROVIDER", "configured")
+    monkeypatch.setattr(llm.settings, "AI_FALLBACK_PROVIDERS", "missing")
+    monkeypatch.setattr(llm.settings, "LLM_MAX_ATTEMPTS", 1)
+    monkeypatch.setattr(llm, "is_provider_cooling_down", lambda _name: True)
+
+    with pytest.raises(llm.AIProviderUnavailable):
+        await llm.generate_structured_with_metadata(
+            prompt="hello",
+            response_schema=SampleResponse,
+        )
+
+    assert calls == ["configured"]

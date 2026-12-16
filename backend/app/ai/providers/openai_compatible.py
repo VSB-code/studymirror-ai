@@ -34,9 +34,6 @@ async def generate_chat_completions(
             headers={"Authorization": f"Bearer {api_key}"},
             json=chat_completions_payload(model, system, prompt, temperature),
         )
-    if response.status_code == 429:
-        # Preserve the status so the router can cool this provider down immediately.
-        raise RuntimeError("rate_limit_exhausted")
     response.raise_for_status()
     payload = response.json()
     choices = payload.get("choices") or []

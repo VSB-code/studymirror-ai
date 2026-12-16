@@ -1,5 +1,5 @@
 -- Fresh-database reference schema for StudyMirror-AI.
--- Keep this aligned with app/models and alembic/versions/0001_initial_schema.py.
+-- Keep this aligned with app/models and the final Alembic schema.
 -- For normal setup and upgrades, use `alembic upgrade head` instead of running
 -- this file. EMBEDDING_DIM is currently 768 in app/core/config.py.
 
@@ -57,7 +57,7 @@ CREATE TABLE chunks (
 CREATE TABLE conversations (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+    document_id INTEGER REFERENCES documents(id) ON DELETE CASCADE,
     title VARCHAR(200) NOT NULL,
     created_at TIMESTAMPTZ NOT NULL
 );
@@ -68,6 +68,7 @@ CREATE TABLE messages (
     role VARCHAR(20) NOT NULL,
     content TEXT NOT NULL,
     citations JSON,
+    status VARCHAR(20) NOT NULL DEFAULT 'completed',
     created_at TIMESTAMPTZ NOT NULL
 );
 
