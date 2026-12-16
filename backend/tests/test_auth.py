@@ -2,12 +2,14 @@ import json
 from contextlib import asynccontextmanager
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
+from app.ai.generation.llm import AIProviderUnavailable
 from app.core import security
 from app.core.config import Settings, settings
-from app.main import app, readiness
+from app.main import api_app, app, handle_ai_provider_unavailable, readiness
 from app.schemas.auth import LoginRequest, RegisterRequest
 
 
@@ -29,6 +31,23 @@ def test_jwt_creation_and_expiry(monkeypatch):
 def test_protected_route_returns_401_without_bearer_token():
     response = TestClient(app).get("/api/v1/auth/me")
     assert response.status_code == 401
+
+
+def test_ai_provider_failure_returns_service_unavailable():
+    assert api_app.exception_handlers[AIProviderUnavailable] is handle_ai_provider_unavailable
+
+    test_app = FastAPI()
+    test_app.add_exception_handler(AIProviderUnavailable, handle_ai_provider_unavailable)
+
+    @test_app.get("/ai")
+    async def fail_generation():
+        raise AIProviderUnavailable("provider timed out")
+
+    response = TestClient(test_app).get("/ai")
+    assert response.status_code == 503
+    assert response.json() == {
+        "detail": "AI generation is temporarily unavailable. Check provider settings or try again shortly."
+    }
 
 
 def test_registration_and_login_schema_validation():

@@ -6,7 +6,7 @@ from pydantic import BaseModel
 
 from app.ai.providers import anthropic, gemini, mistral, openai
 from app.ai.providers.base import ProviderResult
-from app.ai.retry import call_with_retry
+from app.ai.retry import call_with_retry, get_http_status_code
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -63,6 +63,10 @@ async def generate_structured_with_metadata(
         raise AIProviderUnavailable(
             "No AI provider API key is configured; set GEMINI_API_KEY or a fallback provider key."
         )
+    if len(available) == 1:
+        logger.warning(
+            "Only one AI provider is enabled; configure AI_FALLBACK_PROVIDERS and valid keys for failover"
+        )
 
     timeout = min(settings.LLM_TIMEOUT_SECONDS, settings.AI_PROVIDER_TIMEOUT_SECONDS)
     failures: list[str] = []
@@ -95,11 +99,14 @@ async def generate_structured_with_metadata(
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
-                    failures.append(f"{name}:{type(exc).__name__}")
+                    http_status = get_http_status_code(exc)
+                    failures.append(f"{name}:{type(exc).__name__}:{http_status or 'no_http_status'}")
                     logger.warning(
-                        "AI provider failed; trying next configured provider provider=%s error_type=%s",
+                        "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s",
                         name,
+                        selected_model,
                         type(exc).__name__,
+                        http_status,
                     )
     except TimeoutError as exc:
         logger.warning("AI provider orchestration exceeded its total deadline")

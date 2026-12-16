@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
+from app.ai.generation.llm import AIProviderUnavailable
 from app.api.router import api_router
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
@@ -14,6 +15,19 @@ logger = logging.getLogger(__name__)
 api_app = FastAPI(title=settings.APP_NAME)
 
 api_app.include_router(api_router)
+
+
+@api_app.exception_handler(AIProviderUnavailable)
+async def handle_ai_provider_unavailable(
+    request: Request, _exc: AIProviderUnavailable
+) -> JSONResponse:
+    logger.warning("AI generation unavailable for %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=503,
+        content={
+            "detail": "AI generation is temporarily unavailable. Check provider settings or try again shortly."
+        },
+    )
 
 
 @api_app.get("/health")
