@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.embeddings.embedder import embed_texts
 from app.ai.ingestion.chunker import chunk_pages
 from app.ai.ingestion.pdf_parser import extract_pages_from_bytes
+from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 from app.learning.topic_analyzer import assign_chunks_to_topics, extract_topics
 from app.models.chunk import Chunk
@@ -75,6 +76,13 @@ async def process_document_background(document_id: int, file_bytes: bytes) -> No
                 )
                 return
 
+            logger.info(
+                "Document %s extracted %s text pages into %s chunks",
+                document_id,
+                total_pages,
+                len(chunk_payloads),
+            )
+
             extracted_topics, chunk_embeddings = await asyncio.gather(
                 extract_topics(document_title, chunk_payloads),
                 embed_texts(
@@ -84,6 +92,13 @@ async def process_document_background(document_id: int, file_bytes: bytes) -> No
             )
             if len(chunk_embeddings) != len(chunk_payloads):
                 raise ValueError("Embedding count did not match the number of document chunks")
+            logger.info(
+                "Document %s received %s embeddings (batch size %s, concurrency %s)",
+                document_id,
+                len(chunk_embeddings),
+                settings.EMBED_BATCH_SIZE,
+                settings.EMBED_CONCURRENCY,
+            )
 
             result = await db.execute(select(Document).where(Document.id == document_id))
             document = result.scalar_one_or_none()
@@ -119,6 +134,7 @@ async def process_document_background(document_id: int, file_bytes: bytes) -> No
                         chunk_index=payload.chunk_index,
                         content=payload.content,
                         embedding=embedding,
+                        embedding_profile=settings.embedding_profile,
                     )
                 )
 
@@ -128,6 +144,11 @@ async def process_document_background(document_id: int, file_bytes: bytes) -> No
             document.status = "ready"
             document.error_message = None
             await db.commit()
+            logger.info(
+                "Document %s is ready with %s stored chunks",
+                document_id,
+                len(chunk_rows),
+            )
         except Exception as exc:
             logger.exception("Failed processing document %s", document_id)
             await db.rollback()

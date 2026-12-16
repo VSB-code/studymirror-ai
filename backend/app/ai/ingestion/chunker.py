@@ -22,52 +22,45 @@ def chunk_pages(
 
     chunks: list[ChunkPayload] = []
     global_idx = 0
-    step = chunk_words - overlap_words
-    small_chunk_threshold = min(30, chunk_words)
+
+    def emit(page_number: int, content_words: list[str]) -> None:
+        nonlocal global_idx
+        if content_words:
+            chunks.append(
+                ChunkPayload(
+                    page_number=page_number,
+                    chunk_index=global_idx,
+                    content=" ".join(content_words),
+                )
+            )
+            global_idx += 1
 
     for page in pages:
-        words = page.text.split()
-        if not words:
-            continue
+        # PDF parser preserves block and paragraph breaks. Pack whole paragraphs
+        # together; split only oversized paragraphs and retain a word overlap there.
+        paragraphs = [
+            paragraph.split()
+            for paragraph in page.text.split("\n\n")
+            if paragraph.split()
+        ]
+        pending: list[str] = []
+        for paragraph in paragraphs:
+            if len(paragraph) > chunk_words:
+                emit(page.page_number, pending)
+                pending = []
+                start = 0
+                while start < len(paragraph):
+                    segment = paragraph[start : start + chunk_words]
+                    emit(page.page_number, segment)
+                    if start + chunk_words >= len(paragraph):
+                        break
+                    start += chunk_words - overlap_words
+                continue
 
-        if len(words) <= chunk_words:
-            chunks.append(
-                ChunkPayload(
-                    page_number=page.page_number,
-                    chunk_index=global_idx,
-                    content=" ".join(words),
-                )
-            )
-            global_idx += 1
-            continue
-
-        start = 0
-        previous_start: int | None = None
-        while start < len(words):
-            segment = words[start : start + chunk_words]
-            if previous_start is not None:
-                previous_end = previous_start + chunk_words
-                segment_end = start + len(segment)
-                if segment_end <= previous_end:
-                    break  # The remaining words are already covered by the previous overlap.
-
-                new_words = words[previous_end:segment_end]
-                if len(new_words) < small_chunk_threshold:
-                    if chunks and chunks[-1].page_number == page.page_number and new_words:
-                        chunks[-1].content = f"{chunks[-1].content} {' '.join(new_words)}"
-                    break
-
-            chunks.append(
-                ChunkPayload(
-                    page_number=page.page_number,
-                    chunk_index=global_idx,
-                    content=" ".join(segment),
-                )
-            )
-            global_idx += 1
-            if start + chunk_words >= len(words):
-                break
-            previous_start = start
-            start += step
+            if pending and len(pending) + len(paragraph) > chunk_words:
+                emit(page.page_number, pending)
+                pending = []
+            pending.extend(paragraph)
+        emit(page.page_number, pending)
 
     return chunks

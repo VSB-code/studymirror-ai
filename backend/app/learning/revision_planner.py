@@ -15,6 +15,13 @@ UNSEEN_EFFECTIVE_ACCURACY = 55.0
 MAX_SPRINT_DAYS = 14
 
 
+def allocate_sprint_slot_days(total_slots: int, slots_per_day: int) -> list[int]:
+    """Return the 1-based study day assigned to each sequential revision slot."""
+    if total_slots <= 0 or slots_per_day <= 0:
+        return []
+    return [(slot_index // slots_per_day) + 1 for slot_index in range(total_slots)]
+
+
 @dataclass
 class _TopicCandidate:
     topic_id: int
@@ -139,8 +146,8 @@ async def build_and_save_sprint_plan(
     db.add(plan)
     await db.flush()
 
-    for slot_index, candidate in enumerate(scheduled_slots):
-        day_number = (slot_index // slots_per_day) + 1
+    allocated_days = allocate_sprint_slot_days(len(scheduled_slots), slots_per_day)
+    for candidate, day_number in zip(scheduled_slots, allocated_days):
         scheduled_date = today + timedelta(days=day_number - 1)
         db.add(
             RevisionPlanItem(

@@ -21,6 +21,7 @@ export default function SprintPage() {
   const [plan, setPlan] = useState<SprintPlanResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [pendingItemIds, setPendingItemIds] = useState<number[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -28,8 +29,10 @@ export default function SprintPage() {
     Promise.all([api.get<DocumentOut[]>("/documents"), api.get<User>("/auth/me")]).then(([docsResponse, userResponse]) => {
       setDocuments(docsResponse.data);
       setProfile(userResponse.data);
-      const firstReady = docsResponse.data.find((document) => document.status === "ready");
-      setDocumentId(Number.isFinite(requestedId) && requestedId > 0 ? requestedId : firstReady?.id ?? "");
+      const mostRecentReady = docsResponse.data
+        .filter((document) => document.status === "ready")
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
+      setDocumentId(Number.isFinite(requestedId) && requestedId > 0 ? requestedId : mostRecentReady?.id ?? "");
     }).catch((err: unknown) => setError(getApiError(err, "Could not load your study workspace."))).finally(() => setLoading(false));
   }, []);
 
@@ -57,11 +60,15 @@ export default function SprintPage() {
   }
 
   async function toggleItem(itemId: number) {
+    if (pendingItemIds.includes(itemId)) return;
+    setPendingItemIds((current) => [...current, itemId]);
     try {
       const { data } = await api.patch<ToggleItemResponse>(`/revision/items/${itemId}/toggle`);
       setPlan((current) => current ? ({ ...current, days: current.days.map((day) => ({ ...day, items: day.items.map((item) => item.id === data.item_id ? { ...item, completed: data.completed } : item) })) }) : current);
     } catch (err) {
       setError(getApiError(err, "Could not update this study block."));
+    } finally {
+      setPendingItemIds((current) => current.filter((id) => id !== itemId));
     }
   }
 
@@ -85,7 +92,7 @@ export default function SprintPage() {
         {selectedDocument && selectedDocument.status !== "ready" && <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">This PDF is {selectedDocument.status}. Wait for processing to finish before creating a plan.</p>}
         {plan && <>
           <section className="flex flex-wrap items-center justify-between gap-4 rounded-2xl bg-indigo-700 p-5 text-white"><div className="flex items-center gap-3"><CalendarClock className="h-8 w-8 text-indigo-200" /><div><h2 className="font-semibold">{plan.document_title}</h2><p className="text-sm text-indigo-100">Exam: {plan.exam_date} · {plan.daily_hours} h per day · {profile?.preferred_session_minutes ?? 30} min per block</p></div></div><div className="text-right"><p className="text-2xl font-bold">{completedCount}/{totalCount}</p><p className="text-xs text-indigo-100">blocks complete</p></div></section>
-          {plan.days.map((day) => <section key={day.day_number} className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><header className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="font-semibold text-slate-900">Day {day.day_number}</h3><p className="text-xs text-slate-500">{day.scheduled_date} · {day.total_minutes} minutes</p></div><span className="text-xs font-medium text-slate-500">{day.items.filter((item) => item.completed).length}/{day.items.length} complete</span></header><ul className="divide-y divide-slate-100">{day.items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div className="flex min-w-0 items-start gap-3"><button type="button" aria-label={item.completed ? "Mark block incomplete" : "Mark block complete"} onClick={() => toggleItem(item.id)} className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border ${item.completed ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300 text-transparent hover:border-indigo-500"}`}><Check className="h-3.5 w-3.5" /></button><div><p className={`font-medium ${item.completed ? "text-slate-400 line-through" : "text-slate-900"}`}>{item.topic_name}</p><p className="mt-1 text-xs text-slate-500">{item.duration_minutes} min · {item.priority} priority{item.accuracy !== null ? ` · ${item.accuracy}% accuracy` : " · not tested"}{item.focus_pages.length ? ` · pages ${item.focus_pages.join(", ")}` : ""}</p></div></div>{item.is_weak && <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700">Needs practice</span>}</li>)}</ul></section>)}
+          {plan.days.map((day) => <section key={day.day_number} className="overflow-hidden rounded-2xl border border-slate-200 bg-white"><header className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="font-semibold text-slate-900">Day {day.day_number}</h3><p className="text-xs text-slate-500">{day.scheduled_date} · {day.total_minutes} minutes</p></div><span className="text-xs font-medium text-slate-500">{day.items.filter((item) => item.completed).length}/{day.items.length} complete</span></header><ul className="divide-y divide-slate-100">{day.items.map((item) => <li key={item.id} className="flex flex-wrap items-center justify-between gap-3 p-4"><div className="flex min-w-0 items-start gap-3"><button type="button" aria-label={item.completed ? "Mark block incomplete" : "Mark block complete"} disabled={pendingItemIds.includes(item.id)} aria-busy={pendingItemIds.includes(item.id)} onClick={() => void toggleItem(item.id)} className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded border disabled:cursor-wait disabled:opacity-50 ${item.completed ? "border-emerald-600 bg-emerald-600 text-white" : "border-slate-300 text-transparent hover:border-indigo-500"}`}><Check className="h-3.5 w-3.5" /></button><div><p className={`font-medium ${item.completed ? "text-slate-400 line-through" : "text-slate-900"}`}>{item.topic_name}</p><p className="mt-1 text-xs text-slate-500">{item.duration_minutes} min · {item.priority} priority{item.accuracy !== null ? ` · ${item.accuracy}% accuracy` : " · not tested"}{item.focus_pages.length ? ` · pages ${item.focus_pages.join(", ")}` : ""}</p></div></div>{item.is_weak && <span className="rounded-full bg-rose-100 px-2.5 py-1 text-xs font-semibold text-rose-700">Needs practice</span>}</li>)}</ul></section>)}
         </>}
       </>}
     </div>

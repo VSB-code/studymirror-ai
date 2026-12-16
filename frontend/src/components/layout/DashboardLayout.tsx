@@ -1,41 +1,39 @@
 "use client";
 
-import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
-import {
-  BarChart3,
-  BookOpen,
-  CalendarClock,
-  CheckSquare,
-  LayoutDashboard,
-  LogOut,
-  MessageSquareText,
-  Settings2,
-  Upload,
-} from "lucide-react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
 import { clearAuth, getStoredUser, getToken } from "@/lib/auth";
-import { AccessibilityToolbar } from "@/features/accessibility/AccessibilityToolbar";
+import { Header } from "@/components/layout/Header";
+import { Sidebar } from "@/components/layout/Sidebar";
+import { useAppStore } from "@/store/useAppStore";
 import type { User } from "@/types/api";
 
-const NAV_ITEMS = [
-  { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
-  { href: "/upload", label: "Upload PDFs", icon: Upload },
-  { href: "/chat", label: "Grounded Chat", icon: MessageSquareText },
-  { href: "/quiz", label: "Diagnostic Quiz", icon: CheckSquare },
-  { href: "/weaknesses", label: "Weaknesses", icon: BarChart3 },
-  { href: "/sprint", label: "Exam Sprint", icon: CalendarClock },
-  { href: "/settings", label: "Study Preferences", icon: Settings2 },
-];
+function hasUsableSession(): boolean {
+  try {
+    const token = getToken();
+    if (!token) return false;
+    const payload = token.split(".")[1];
+    if (!payload) return false;
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const claims = JSON.parse(window.atob(padded)) as { exp?: unknown };
+    return typeof claims.exp === "number" && claims.exp * 1000 > Date.now();
+  } catch {
+    return false;
+  }
+}
 
 export function DashboardLayout({ children }: { children: ReactNode }) {
-  const pathname = usePathname();
   const router = useRouter();
   const [user, setUser] = useState<User | null>(null);
   const [ready, setReady] = useState(false);
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const focusMode = useAppStore((state) => state.focusMode);
+  const toggleFocusMode = useAppStore((state) => state.toggleFocusMode);
 
   useEffect(() => {
-    if (!getToken()) {
+    if (!hasUsableSession()) {
+      clearAuth();
       router.replace("/login");
       return;
     }
@@ -43,72 +41,34 @@ export function DashboardLayout({ children }: { children: ReactNode }) {
     setReady(true);
   }, [router]);
 
-  const handleLogout = () => {
+  const closeMobileNav = useCallback(() => setMobileNavOpen(false), []);
+  const handleLogout = useCallback(() => {
     clearAuth();
     router.replace("/login");
-  };
+  }, [router]);
 
   if (!ready) {
     return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">
-        Loading workspace...
+      <div className="flex min-h-screen items-center justify-center p-6 text-sm text-slate-600" role="status" aria-live="polite">
+        <span className="animate-pulse">Checking your session…</span>
       </div>
     );
   }
 
   return (
-    <div className="flex min-h-screen flex-col md:flex-row">
-      {/* Sidebar */}
-      <aside className="w-full border-b border-slate-200 bg-white md:w-64 md:border-b-0 md:border-r">
-        <div className="flex items-center gap-2 border-b border-slate-200 px-5 py-4">
-          <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
-            <BookOpen className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-sm font-bold text-slate-900">StudyMirror AI</p>
-            <p className="text-xs text-slate-500">Diagnostic Study Loop</p>
-          </div>
-        </div>
-        <nav className="flex gap-1 overflow-x-auto p-3 md:flex-col">
-          {NAV_ITEMS.map(({ href, label, icon: Icon }) => {
-            const active = pathname === href;
-            return (
-              <Link
-                key={href}
-                href={href}
-                className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition ${
-                  active
-                    ? "bg-indigo-50 text-indigo-700"
-                    : "text-slate-600 hover:bg-slate-100 hover:text-slate-900"
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                <span>{label}</span>
-              </Link>
-            );
-          })}
-        </nav>
-      </aside>
-
-      {/* Main Content */}
-      <div className="flex flex-1 flex-col">
-        <header className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-6 py-3">
-          <div className="text-sm text-slate-600">
-            Signed in as <span className="font-semibold text-slate-900">{user?.name || "Student"}</span>
-          </div>
-          <div className="flex items-center gap-3">
-            <AccessibilityToolbar />
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-100"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Logout
-            </button>
-          </div>
-        </header>
-        <main className="mx-auto w-full max-w-6xl flex-1 p-6">{children}</main>
+    <div className={`flex min-h-screen flex-col ${focusMode ? "md:justify-center" : "md:flex-row"}`}>
+      {!focusMode && <Sidebar mobileOpen={mobileNavOpen} onClose={closeMobileNav} />}
+      <div className="flex min-w-0 flex-1 flex-col">
+        <Header
+          user={user}
+          onMenuOpen={() => setMobileNavOpen(true)}
+          onLogout={handleLogout}
+          focusMode={focusMode}
+          onToggleFocusMode={toggleFocusMode}
+        />
+        <main id="main-content" tabIndex={-1} className={`mx-auto w-full ${focusMode ? "max-w-4xl" : "max-w-6xl"} flex-1 p-4 sm:p-6`}>
+          {children}
+        </main>
       </div>
     </div>
   );

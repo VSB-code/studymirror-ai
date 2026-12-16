@@ -24,6 +24,16 @@ class WeaknessAnalyticsResponse(BaseModel):
     topics: list[TopicProgressOut]
 
 
+class WeeklyActivityDay(BaseModel):
+    day: date
+    quiz_attempts: int
+    average_quiz_score: float | None
+
+
+class WeeklyActivityResponse(BaseModel):
+    days: list[WeeklyActivityDay]
+
+
 class SprintPlanRequest(BaseModel):
     document_id: int
     exam_date: date

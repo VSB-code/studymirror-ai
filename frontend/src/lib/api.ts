@@ -3,6 +3,7 @@ import { clearAuth, getToken } from "@/lib/auth";
 
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1",
+  timeout: 95000,
 });
 
 api.interceptors.request.use((config) => {
@@ -31,6 +32,18 @@ export function getApiError(error: unknown, fallback = "Something went wrong."):
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail;
     if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) => (typeof item?.msg === "string" ? item.msg : ""))
+        .filter(Boolean);
+      if (messages.length) return messages.join(" ");
+    }
+    if (error.code === "ECONNABORTED" || error.code === "ETIMEDOUT") {
+      return "The request timed out. Please try again with a more specific question.";
+    }
+    if (!error.response) {
+      return "Could not reach the API. Check the backend URL and CORS settings.";
+    }
   }
   return fallback;
 }

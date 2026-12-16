@@ -8,13 +8,14 @@ from fastapi import (
     UploadFile,
     status,
 )
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.api.v1.auth import get_current_user
 from app.db.session import get_db
 from app.models.document import Document
+from app.models.chunk import Chunk
 from app.models.topic import Topic
 from app.models.user import User
 from app.schemas.document import DocumentDetailOut, DocumentOut, TopicOut
@@ -86,6 +87,37 @@ async def get_document(
     if document is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
     return DocumentDetailOut.model_validate(document)
+
+
+@router.get("/{doc_id}/stats")
+async def get_document_stats(
+    doc_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, int | str | None]:
+    result = await db.execute(
+        select(Document).where(Document.id == doc_id, Document.user_id == current_user.id)
+    )
+    document = result.scalar_one_or_none()
+    if document is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Document not found.")
+
+    counts = await db.execute(
+        select(func.count(Chunk.id), func.count(Chunk.embedding)).where(
+            Chunk.document_id == doc_id
+        )
+    )
+    actual_chunks, embedded_chunks = counts.one()
+    return {
+        "document_id": document.id,
+        "title": document.title,
+        "status": document.status,
+        "page_count": document.page_count,
+        "chunk_count": document.chunk_count,
+        "actual_chunks": actual_chunks,
+        "embedded_chunks": embedded_chunks,
+        "error_message": document.error_message,
+    }
 
 
 @router.get("/{doc_id}/topics", response_model=list[TopicOut])

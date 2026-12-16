@@ -1,5 +1,5 @@
 from pgvector.sqlalchemy import Vector
-from sqlalchemy import ForeignKey, Index, Integer, Text, func
+from sqlalchemy import ForeignKey, Index, Integer, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.config import settings
@@ -22,6 +22,7 @@ class Chunk(Base):
     embedding: Mapped[list[float] | None] = mapped_column(
         Vector(settings.EMBEDDING_DIM), nullable=True
     )
+    embedding_profile: Mapped[str | None] = mapped_column(String(128), nullable=True)
 
     document: Mapped["Document"] = relationship(back_populates="chunks")
     topic: Mapped["Topic | None"] = relationship(back_populates="chunks")
@@ -37,4 +38,9 @@ Index(
     "ix_chunks_content_gin",
     func.to_tsvector("english", Chunk.content),
     postgresql_using="gin",
+)
+Index(
+    "ix_chunks_document_embedding_profile",
+    Chunk.document_id,
+    Chunk.embedding_profile,
 )

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
-import "@fontsource/opendyslexic";
+import Script from "next/script";
+import "@fontsource/opendyslexic/400.css";
+import "@fontsource/opendyslexic/700.css";
 import "./globals.css";
 import { QueryProvider } from "@/providers/QueryProvider";
 
@@ -13,6 +15,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body className="bg-slate-50 text-slate-900 antialiased">
+        <Script src="/a11y-init.js" strategy="beforeInteractive" />
+        <a href="#main-content" className="skip-link">Skip to main content</a>
         <QueryProvider>{children}</QueryProvider>
       </body>
     </html>

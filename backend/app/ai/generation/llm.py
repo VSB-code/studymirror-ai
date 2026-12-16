@@ -1,20 +1,112 @@
-from functools import lru_cache
+import asyncio
+import logging
 from typing import TypeVar
 
-from google import genai
-from google.genai import types
 from pydantic import BaseModel
 
+from app.ai.providers import anthropic, gemini, mistral, openai
+from app.ai.providers.base import ProviderResult
+from app.ai.retry import call_with_retry
 from app.core.config import settings
 
+logger = logging.getLogger(__name__)
 T = TypeVar("T", bound=BaseModel)
 
+# Kept as a public import for the Gemini embedding module and existing callers.
+get_genai_client = gemini.get_genai_client
 
-@lru_cache
-def get_genai_client() -> genai.Client:
-    if not settings.GEMINI_API_KEY:
-        raise RuntimeError("GEMINI_API_KEY is not configured in .env")
-    return genai.Client(api_key=settings.GEMINI_API_KEY)
+_PROVIDERS = {
+    "gemini": (gemini.generate, lambda: settings.GEMINI_API_KEY, settings.GEMINI_CHAT_MODEL),
+    "openai": (openai.generate, lambda: settings.OPENAI_API_KEY, settings.OPENAI_CHAT_MODEL),
+    "anthropic": (anthropic.generate, lambda: settings.ANTHROPIC_API_KEY, settings.ANTHROPIC_CHAT_MODEL),
+    "mistral": (mistral.generate, lambda: settings.MISTRAL_API_KEY, settings.MISTRAL_CHAT_MODEL),
+}
+
+
+class AIProviderUnavailable(RuntimeError):
+    """No configured provider could produce a validated response."""
+
+
+def _provider_order() -> list[str]:
+    primary = settings.AI_PRIMARY_PROVIDER.strip().lower()
+    if primary not in _PROVIDERS:
+        raise ValueError(f"Unsupported AI_PRIMARY_PROVIDER: {primary}")
+    fallbacks = [
+        item.strip().lower()
+        for item in settings.AI_FALLBACK_PROVIDERS.split(",")
+        if item.strip()
+    ]
+    invalid = [name for name in fallbacks if name not in _PROVIDERS]
+    if invalid:
+        raise ValueError(f"Unsupported AI fallback provider(s): {', '.join(invalid)}")
+    return list(dict.fromkeys([primary, *fallbacks]))
+
+
+async def generate_structured_with_metadata(
+    *,
+    prompt: str,
+    response_schema: type[T],
+    system_instruction: str | None = None,
+    model: str | None = None,
+    temperature: float = 0.2,
+) -> ProviderResult[T]:
+    """Generate typed output, falling through configured providers on failure.
+
+    Model hints from existing call sites are Gemini-specific (for example, the
+    fast topic model). Other providers use their own configured model names.
+    """
+    available = [
+        name for name in _provider_order()
+        if _PROVIDERS[name][1]().strip()
+    ]
+    if not available:
+        raise AIProviderUnavailable(
+            "No AI provider API key is configured; set GEMINI_API_KEY or a fallback provider key."
+        )
+
+    timeout = min(settings.LLM_TIMEOUT_SECONDS, settings.AI_PROVIDER_TIMEOUT_SECONDS)
+    failures: list[str] = []
+    try:
+        async with asyncio.timeout(settings.AI_ORCHESTRATION_TIMEOUT_SECONDS):
+            for name in available:
+                adapter, _, configured_model = _PROVIDERS[name]
+                selected_model = model if name == "gemini" and model else configured_model
+                try:
+                    result = await call_with_retry(
+                        lambda adapter=adapter, selected_model=selected_model: adapter(
+                            prompt=prompt,
+                            response_schema=response_schema,
+                            system_instruction=system_instruction,
+                            model=selected_model,
+                            temperature=temperature,
+                        ),
+                        timeout_seconds=timeout,
+                        max_attempts=settings.LLM_MAX_ATTEMPTS,
+                        operation_name=f"{name} structured generation",
+                    )
+                    logger.info(
+                        "AI generation succeeded provider=%s model=%s input_tokens=%s output_tokens=%s",
+                        result.provider,
+                        result.model,
+                        result.input_tokens,
+                        result.output_tokens,
+                    )
+                    return result
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    failures.append(f"{name}:{type(exc).__name__}")
+                    logger.warning(
+                        "AI provider failed; trying next configured provider provider=%s error_type=%s",
+                        name,
+                        type(exc).__name__,
+                    )
+    except TimeoutError as exc:
+        logger.warning("AI provider orchestration exceeded its total deadline")
+        raise AIProviderUnavailable("AI generation exceeded its time budget") from exc
+
+    logger.error("All configured AI providers failed providers=%s", ",".join(failures))
+    raise AIProviderUnavailable("All configured AI providers failed to generate a valid response")
 
 
 async def generate_structured(
@@ -25,24 +117,92 @@ async def generate_structured(
     model: str | None = None,
     temperature: float = 0.2,
 ) -> T:
-    client = get_genai_client()
-    response = await client.aio.models.generate_content(
-        model=model or settings.GEMINI_CHAT_MODEL,
-        contents=prompt,
-        config=types.GenerateContentConfig(
-            system_instruction=system_instruction,
-            response_mime_type="application/json",
-            response_schema=response_schema,
-            temperature=temperature,
-        ),
+    """Compatibility API used by chat, quiz generation, and topic analysis."""
+    result = await generate_structured_with_metadata(
+        prompt=prompt,
+        response_schema=response_schema,
+        system_instruction=system_instruction,
+        model=model,
+        temperature=temperature,
     )
+    return result.value
 
-    parsed = response.parsed
-    if parsed is not None:
-        if isinstance(parsed, response_schema):
-            return parsed
-        return response_schema.model_validate(parsed)
 
-    if not response.text:
-        raise ValueError("Empty structured response returned by Gemini")
-    return response_schema.model_validate_json(response.text)
+from collections.abc import AsyncGenerator
+from google import genai
+from google.genai import types
+
+
+async def stream_text(
+    *,
+    contents,
+    system_instruction: str | None = None,
+    model: str | None = None,
+    temperature: float = 0.3,
+    max_output_tokens: int = 1800,
+    timeout_seconds: float | None = None,
+    first_token_timeout_seconds: float | None = None,
+    model_timeout_seconds: float | None = None,
+) -> AsyncGenerator[str, None]:
+    """Stream Gemini output with bounded first-token and total deadlines.
+
+    The fast model is tried only when the primary fails before producing text;
+    once text has reached the client, changing models would corrupt the answer.
+    """
+    client = get_genai_client()
+    primary = model or settings.GEMINI_CHAT_MODEL
+    candidates = list(dict.fromkeys([primary, settings.GEMINI_FAST_MODEL]))
+    total_timeout = timeout_seconds or settings.CHAT_STREAM_TIMEOUT_SECONDS
+    first_timeout = first_token_timeout_seconds or settings.CHAT_FIRST_TOKEN_TIMEOUT_SECONDS
+    per_model_timeout = model_timeout_seconds or settings.CHAT_MODEL_TIMEOUT_SECONDS
+
+    last_exc: Exception | None = None
+    try:
+        async with asyncio.timeout(total_timeout):
+            for idx, candidate_model in enumerate(candidates):
+                yielded_any = False
+                try:
+                    async with asyncio.timeout(per_model_timeout):
+                        stream = await client.aio.models.generate_content_stream(
+                            model=candidate_model,
+                            contents=contents,
+                            config=types.GenerateContentConfig(
+                                system_instruction=system_instruction,
+                                temperature=temperature,
+                                max_output_tokens=max_output_tokens,
+                            ),
+                        )
+                        iterator = stream.__aiter__()
+                        first_text: str | None = None
+                        async with asyncio.timeout(first_timeout):
+                            while first_text is None:
+                                chunk = await anext(iterator)
+                                if chunk.text:
+                                    first_text = chunk.text
+                        yielded_any = True
+                        yield first_text
+                        async for chunk in iterator:
+                            if chunk.text:
+                                yield chunk.text
+                    return
+                except StopAsyncIteration:
+                    last_exc = ValueError("Gemini returned no text in the response stream")
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    last_exc = exc
+
+                # Retry the fast model only before any token has been delivered.
+                if yielded_any or idx >= len(candidates) - 1:
+                    raise last_exc
+                logger.warning(
+                    "Gemini model failed before first text; trying fallback model=%s error_type=%s",
+                    candidates[idx + 1],
+                    type(last_exc).__name__ if last_exc else "Unknown",
+                )
+    except TimeoutError as exc:
+        logger.warning("Gemini chat stream exceeded its %ss deadline", total_timeout)
+        raise TimeoutError("AI response exceeded the chat time limit") from exc
+
+    if last_exc:
+        raise last_exc

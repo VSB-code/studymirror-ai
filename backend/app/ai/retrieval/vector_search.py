@@ -1,6 +1,7 @@
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.chunk import Chunk
 
 
@@ -19,7 +20,11 @@ async def search_by_vector(
     distance = Chunk.embedding.cosine_distance(query_embedding).label("distance")
     statement = (
         select(Chunk, distance)
-        .where(Chunk.document_id == document_id, Chunk.embedding.is_not(None))
+        .where(
+            Chunk.document_id == document_id,
+            Chunk.embedding.is_not(None),
+            Chunk.embedding_profile == settings.embedding_profile,
+        )
         .order_by(distance.asc())
         .limit(limit)
     )

@@ -50,7 +50,8 @@ CREATE TABLE chunks (
     page_number INTEGER NOT NULL,
     chunk_index INTEGER NOT NULL,
     content TEXT NOT NULL,
-    embedding VECTOR(768)
+    embedding VECTOR(768),
+    embedding_profile VARCHAR(128)
 );
 
 CREATE TABLE conversations (
@@ -153,6 +154,8 @@ CREATE INDEX ix_chunks_document_id ON chunks (document_id);
 CREATE INDEX ix_chunks_topic_id ON chunks (topic_id);
 CREATE INDEX ix_chunks_embedding_hnsw
     ON chunks USING hnsw (embedding vector_cosine_ops);
+CREATE INDEX ix_chunks_document_embedding_profile
+    ON chunks (document_id, embedding_profile);
 CREATE INDEX ix_chunks_content_gin
     ON chunks USING gin (to_tsvector('english', content));
 CREATE INDEX ix_conversations_id ON conversations (id);

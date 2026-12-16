@@ -6,6 +6,10 @@ from app.models.learning_progress import LearningProgress
 WEAKNESS_THRESHOLD = 60.0
 
 
+def is_weak_accuracy(accuracy: float) -> bool:
+    return accuracy < WEAKNESS_THRESHOLD
+
+
 async def update_topic_progress(
     db: AsyncSession,
     *,
@@ -50,7 +54,7 @@ async def update_topic_progress(
         record.total_attempts += added_total
         record.correct_attempts += added_correct
         record.accuracy = round((record.correct_attempts / record.total_attempts) * 100.0, 1)
-        record.is_weak = record.accuracy < WEAKNESS_THRESHOLD
+        record.is_weak = is_weak_accuracy(record.accuracy)
         updated_rows.append(record)
 
     await db.flush()

@@ -4,6 +4,7 @@
 
 :root {
   --font-scale: 1;
+  --focus-ring: #4338ca;
 }
 
 html {
@@ -37,7 +38,7 @@ html {
   border-color: #475569 !important;
 }
 
-/* Reduced Motion Mode */
+/* User setting and operating-system preference both reduce motion. */
 .reduce-motion *,
 .reduce-motion *::before,
 .reduce-motion *::after {
@@ -45,11 +46,128 @@ html {
   transition-duration: 0.001ms !important;
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}
+
 /* Accessible focus rings */
 :focus-visible {
-  outline: 2px solid #4f46e5;
+  outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
 }
+
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 100;
+  transform: translateY(-180%);
+  border-radius: 0.5rem;
+  background: #fff;
+  padding: 0.75rem 1rem;
+  color: #1e1b4b;
+  box-shadow: 0 2px 12px rgb(15 23 42 / 20%);
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+}
+
+.high-contrast :focus-visible {
+  outline-color: #fef08a;
+}
+
+/* Keep dark theme readable across the shared Tailwind color utilities. */
+:root[data-theme="dark"] body {
+  background-color: #0b1120;
+  color: #f1f5f9;
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] .bg-white,
+:root[data-theme="dark"] .bg-slate-50,
+:root[data-theme="dark"] .bg-slate-100 {
+  background-color: #111827 !important;
+}
+
+:root[data-theme="dark"] .bg-indigo-50 { background-color: #24234a !important; }
+:root[data-theme="dark"] .bg-rose-50 { background-color: #3b1d2a !important; }
+:root[data-theme="dark"] .bg-emerald-50 { background-color: #12352c !important; }
+:root[data-theme="dark"] .bg-amber-50 { background-color: #3b2d13 !important; }
+:root[data-theme="dark"] .bg-red-50 { background-color: #3b1d1d !important; }
+
+:root[data-theme="dark"] [class~="text-slate-950"],
+:root[data-theme="dark"] [class~="text-slate-900"],
+:root[data-theme="dark"] [class~="text-slate-800"],
+:root[data-theme="dark"] [class~="text-slate-700"] { color: #f1f5f9 !important; }
+:root[data-theme="dark"] [class~="text-slate-600"] { color: #cbd5e1 !important; }
+:root[data-theme="dark"] [class~="text-slate-500"] { color: #a8b4c7 !important; }
+:root[data-theme="dark"] [class~="text-indigo-950"],
+:root[data-theme="dark"] [class~="text-indigo-900"] { color: #e0e7ff !important; }
+:root[data-theme="dark"] [class~="text-indigo-800"],
+:root[data-theme="dark"] [class~="text-indigo-700"] { color: #c7d2fe !important; }
+:root[data-theme="dark"] [class~="text-rose-800"],
+:root[data-theme="dark"] [class~="text-rose-700"],
+:root[data-theme="dark"] [class~="text-red-700"],
+:root[data-theme="dark"] [class~="text-red-600"] { color: #fda4af !important; }
+:root[data-theme="dark"] [class~="text-emerald-800"],
+:root[data-theme="dark"] [class~="text-emerald-700"] { color: #6ee7b7 !important; }
+:root[data-theme="dark"] [class~="text-amber-900"],
+:root[data-theme="dark"] [class~="text-amber-800"] { color: #fcd34d !important; }
+
+:root[data-theme="dark"] [class~="border-slate-100"],
+:root[data-theme="dark"] [class~="border-slate-200"],
+:root[data-theme="dark"] [class~="border-slate-300"] { border-color: #334155 !important; }
+:root[data-theme="dark"] input,
+:root[data-theme="dark"] select,
+:root[data-theme="dark"] textarea {
+  border-color: #475569;
+  background-color: #111827;
+  color: #f1f5f9;
+}
+:root[data-theme="dark"] .rag-markdown strong { color: #c7d2fe; }
+
+html.high-contrast body {
+  background: #000 !important;
+  color: #fff !important;
+}
+
+html.high-contrast .bg-white,
+html.high-contrast .bg-slate-50,
+html.high-contrast .bg-slate-100,
+html.high-contrast .bg-indigo-50,
+html.high-contrast .bg-rose-50,
+html.high-contrast .bg-emerald-50,
+html.high-contrast .bg-amber-50,
+html.high-contrast .bg-red-50 {
+  background: #050505 !important;
+  color: #fff !important;
+}
+
+html.high-contrast [class*="text-slate-"],
+html.high-contrast [class*="text-indigo-"],
+html.high-contrast [class*="text-rose-"],
+html.high-contrast [class*="text-red-"],
+html.high-contrast [class*="text-emerald-"],
+html.high-contrast [class*="text-amber-"] { color: #fff !important; }
+
+html.high-contrast [class*="border-"] { border-color: #fff !important; }
+html.high-contrast input,
+html.high-contrast select,
+html.high-contrast textarea { background: #000 !important; color: #fff !important; border-color: #fff !important; }
+html.high-contrast a:not([class*="bg-"]) { color: #ffff00 !important; }
+html.high-contrast button:focus-visible,
+html.high-contrast a:focus-visible,
+html.high-contrast input:focus-visible,
+html.high-contrast select:focus-visible,
+html.high-contrast textarea:focus-visible { outline: 3px solid #ffff00; }
 
 /* Markdown styling for RAG answers */
 .rag-markdown p {
@@ -107,4 +225,8 @@ html {
     break-inside: avoid;
     border: 1px solid #cbd5e1 !important;
   }
+}
+
+html.focus-mode [data-focus-dim] {
+  display: none;
 }

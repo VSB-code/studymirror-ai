@@ -1,16 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AArrowDown, AArrowUp, Contrast, Eye, Timer } from "lucide-react";
+import { AArrowDown, AArrowUp, Contrast, Eye, Moon, Sun, Timer } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import { PomodoroModal } from "@/features/wellbeing/PomodoroModal";
 
 export function AccessibilityToolbar() {
   const {
     dyslexicFont,
+    theme,
     highContrast,
     fontScale,
     toggleDyslexic,
+    toggleTheme,
     toggleHighContrast,
     increaseFontScale,
     decreaseFontScale,
@@ -27,6 +29,16 @@ export function AccessibilityToolbar() {
   return (
     <>
       <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Accessibility controls">
+        <button
+          type="button"
+          onClick={toggleTheme}
+          aria-label={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+          title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+        >
+          {theme === "light" ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
+          <span>Theme</span>
+        </button>
         <button
           type="button"
           onClick={toggleDyslexic}

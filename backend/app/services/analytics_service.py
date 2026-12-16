@@ -1,10 +1,25 @@
+from datetime import date, datetime, time, timedelta, timezone
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.document import Document
 from app.models.learning_progress import LearningProgress
 from app.models.topic import Topic
-from app.schemas.learning import TopicProgressOut, WeaknessAnalyticsResponse
+from app.models.quiz import QuizAttempt
+from app.schemas.learning import (
+    TopicProgressOut,
+    WeeklyActivityDay,
+    WeeklyActivityResponse,
+    WeaknessAnalyticsResponse,
+)
+
+
+def calculate_readiness(accuracies: list[float], total_topics: int) -> float:
+    """Average topic accuracy across the syllabus, treating untested topics as zero."""
+    if total_topics <= 0:
+        return 0.0
+    return round(sum(accuracies) / total_topics, 1)
 
 
 async def get_weakness_analytics(
@@ -81,11 +96,7 @@ async def get_weakness_analytics(
         if tested_accuracies
         else 0.0
     )
-    exam_readiness = (
-        round(sum(tested_accuracies) / len(topics_out), 1)
-        if topics_out
-        else 0.0
-    )
+    exam_readiness = calculate_readiness(tested_accuracies, len(topics_out))
 
     return WeaknessAnalyticsResponse(
         total_topics=len(topics_out),
@@ -95,4 +106,42 @@ async def get_weakness_analytics(
         average_accuracy=avg_accuracy,
         exam_readiness=exam_readiness,
         topics=topics_out,
+    )
+
+
+async def get_weekly_quiz_activity(
+    db: AsyncSession,
+    *,
+    user_id: int,
+) -> WeeklyActivityResponse:
+    """Return real quiz attempts for the current and previous six UTC dates."""
+    today = datetime.now(timezone.utc).date()
+    first_day = today - timedelta(days=6)
+    start_at = datetime.combine(first_day, time.min, tzinfo=timezone.utc)
+    rows = (
+        await db.execute(
+            select(QuizAttempt.created_at, QuizAttempt.score).where(
+                QuizAttempt.user_id == user_id,
+                QuizAttempt.created_at >= start_at,
+            )
+        )
+    ).all()
+
+    aggregates: dict[date, list[float]] = {first_day + timedelta(days=i): [] for i in range(7)}
+    for created_at, score in rows:
+        if created_at.tzinfo is None:
+            created_at = created_at.replace(tzinfo=timezone.utc)
+        day = created_at.astimezone(timezone.utc).date()
+        if day in aggregates:
+            aggregates[day].append(float(score))
+
+    return WeeklyActivityResponse(
+        days=[
+            WeeklyActivityDay(
+                day=day,
+                quiz_attempts=len(scores),
+                average_quiz_score=round(sum(scores) / len(scores), 1) if scores else None,
+            )
+            for day, scores in aggregates.items()
+        ]
     )

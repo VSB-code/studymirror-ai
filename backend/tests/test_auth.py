@@ -1,1 +1,100 @@
-# Auth tests
+import json
+from contextlib import asynccontextmanager
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
+
+from app.core import security
+from app.core.config import Settings, settings
+from app.main import app, readiness
+from app.schemas.auth import LoginRequest, RegisterRequest
+
+
+def test_password_hashing_and_verification():
+    password = "correct-horse-9"
+    hashed = security.hash_password(password)
+    assert hashed != password
+    assert security.verify_password(password, hashed)
+    assert not security.verify_password("incorrect", hashed)
+
+
+def test_jwt_creation_and_expiry(monkeypatch):
+    monkeypatch.setattr(settings, "JWT_EXPIRE_MINUTES", 5)
+    assert security.decode_access_token(security.create_access_token(123)) == 123
+    monkeypatch.setattr(settings, "JWT_EXPIRE_MINUTES", -1)
+    assert security.decode_access_token(security.create_access_token(123)) is None
+
+
+def test_protected_route_returns_401_without_bearer_token():
+    response = TestClient(app).get("/api/v1/auth/me")
+    assert response.status_code == 401
+
+
+def test_registration_and_login_schema_validation():
+    registration = RegisterRequest(name=" Vikram ", email="student@example.com", password="password-9")
+    login = LoginRequest(email="student@example.com", password="password-9")
+    assert registration.name == "Vikram"
+    assert login.email == "student@example.com"
+    with pytest.raises(ValidationError):
+        RegisterRequest(name="A", email="not-an-email", password="short")
+    with pytest.raises(ValidationError):
+        LoginRequest(email="student@example.com", password="x" * 73)
+
+
+def test_cors_origins_trim_spaces_and_trailing_slashes():
+    config = Settings(CORS_ORIGINS=" https://one.example/ ,http://localhost:3001/// , ")
+    assert config.cors_origin_list == ["https://one.example", "http://localhost:3001"]
+
+
+@pytest.mark.asyncio
+async def test_readiness_reports_database_vector_and_key_statuses(monkeypatch):
+    class FakeResult:
+        def scalar(self):
+            return True
+
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, _statement):
+            return FakeResult()
+
+    @asynccontextmanager
+    async def fake_session_context():
+        yield FakeSession()
+
+    monkeypatch.setattr("app.main.AsyncSessionLocal", lambda: fake_session_context())
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "configured-key")
+    response = await readiness()
+    body = json.loads(response.body)
+    assert response.status_code == 200
+    assert body == {"status": "ready", "components": {"database": "ok", "pgvector": "ok", "gemini": "ok"}}
+
+
+@pytest.mark.asyncio
+async def test_readiness_returns_503_when_database_check_fails(monkeypatch):
+    class FakeSession:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_args):
+            return None
+
+        async def execute(self, _statement):
+            raise RuntimeError("offline database")
+
+    @asynccontextmanager
+    async def fake_session_context():
+        yield FakeSession()
+
+    monkeypatch.setattr("app.main.AsyncSessionLocal", lambda: fake_session_context())
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    response = await readiness()
+    body = json.loads(response.body)
+    assert response.status_code == 503
+    assert body["status"] == "not_ready"
+    assert body["components"] == {"database": "error", "pgvector": "error", "gemini": "missing"}

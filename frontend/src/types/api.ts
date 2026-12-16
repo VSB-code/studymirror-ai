@@ -2,10 +2,16 @@ export interface User {
   id: number;
   name: string;
   email: string;
+  first_name?: string;
+  last_name?: string;
+  target_exam?: string;
+  study_hours_per_day?: number;
   preferred_session_minutes: 25 | 30 | 45;
   default_daily_hours: number;
   explanation_style: "standard" | "simplified";
 }
+
+export type BuddyMode = "learn" | "solve" | "real_life" | "test";
 
 export interface AuthResponse {
   access_token: string;
@@ -42,6 +48,7 @@ export interface ChatMessage {
   role: "user" | "assistant";
   content: string;
   citations: Citation[];
+  status?: "completed" | "failed" | "interrupted";
   created_at?: string;
 }
 
@@ -119,6 +126,16 @@ export interface WeaknessAnalyticsResponse {
   topics: TopicProgress[];
 }
 
+export interface WeeklyActivityDay {
+  day: string;
+  quiz_attempts: number;
+  average_quiz_score: number | null;
+}
+
+export interface WeeklyActivityResponse {
+  days: WeeklyActivityDay[];
+}
+
 export interface SprintItem {
   id: number;
   topic_id: number;
@@ -154,4 +171,12 @@ export interface SprintPlanResponse {
 export interface ToggleItemResponse {
   item_id: number;
   completed: boolean;
+}
+
+
+export interface ConversationSummary {
+  id: number;
+  document_id: number | null;
+  title: string;
+  created_at: string;
 }
