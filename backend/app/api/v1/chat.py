@@ -310,6 +310,8 @@ async def stream_buddy_chat(
         )
 
         retrieved_chunks = []
+        answer_grounded = use_grounded
+        retrieval_fallback = False
         if use_grounded and scoped_doc_id is not None:
             yield _sse_event(
                 "status",
@@ -341,29 +343,44 @@ async def stream_buddy_chat(
             except TimeoutError:
                 retrieval_error = "PDF search timed out. Please try again or use a more specific question."
                 logger.warning("Grounded retrieval timed out document_id=%s", scoped_doc_id)
-                await _persist_assistant_message(
-                    conversation_id=conv_id,
-                    content=retrieval_error,
-                    citations=[],
-                    status="failed",
-                )
-                yield _sse_event("error", {"detail": retrieval_error, "partial": False})
-                return
+                if payload.mode == "solve":
+                    answer_grounded = False
+                    retrieval_fallback = True
+                else:
+                    await _persist_assistant_message(
+                        conversation_id=conv_id,
+                        content=retrieval_error,
+                        citations=[],
+                        status="failed",
+                    )
+                    yield _sse_event("error", {"detail": retrieval_error, "partial": False})
+                    return
             except Exception:
                 retrieval_error = "I couldn't search this PDF right now. Please retry in a moment."
                 logger.exception("Grounded retrieval failed document_id=%s", scoped_doc_id)
-                await _persist_assistant_message(
-                    conversation_id=conv_id,
-                    content=retrieval_error,
-                    citations=[],
-                    status="failed",
-                )
-                yield _sse_event("error", {"detail": retrieval_error, "partial": False})
-                return
+                if payload.mode == "solve":
+                    answer_grounded = False
+                    retrieval_fallback = True
+                else:
+                    await _persist_assistant_message(
+                        conversation_id=conv_id,
+                        content=retrieval_error,
+                        citations=[],
+                        status="failed",
+                    )
+                    yield _sse_event("error", {"detail": retrieval_error, "partial": False})
+                    return
 
         yield _sse_event(
             "status",
-            {"stage": "generation", "message": "Preparing your answer..."},
+            {
+                "stage": "generation",
+                "message": (
+                    "PDF search is unavailable; solving from your question..."
+                    if retrieval_fallback
+                    else "Preparing your answer..."
+                ),
+            },
         )
 
         # Deterministic refusal when Grounded Mode finds zero relevant chunks
@@ -397,11 +414,11 @@ async def stream_buddy_chat(
             simplify=payload.simplify,
             language=language,
             mode=payload.mode,
-            grounded=use_grounded,
+            grounded=answer_grounded,
         )
 
         prompt_parts: list[str] = []
-        if use_grounded:
+        if answer_grounded:
             prompt_parts.append(f"CONTEXT:\n{format_context_blocks(retrieved_chunks)}")
         if history_block:
             prompt_parts.append(f"RECENT CONVERSATION:\n{history_block}")
@@ -413,7 +430,7 @@ async def stream_buddy_chat(
             async for delta in stream_text(
                 contents=full_prompt,
                 system_instruction=system_instruction,
-                temperature=0.15 if use_grounded else 0.35,
+                temperature=0.15 if answer_grounded else 0.35,
                 max_output_tokens=1800,
             ):
                 if await request.is_disconnected():
@@ -424,7 +441,7 @@ async def stream_buddy_chat(
             partial = "".join(collected).strip()
             if partial:
                 partial_citations = (
-                    extract_verified_citations(partial, retrieved_chunks) if use_grounded else []
+                    extract_verified_citations(partial, retrieved_chunks) if answer_grounded else []
                 )
                 await _persist_assistant_message(
                     conversation_id=conv_id,
@@ -442,7 +459,7 @@ async def stream_buddy_chat(
                 content=partial or stream_error,
                 citations=(
                     extract_verified_citations(partial, retrieved_chunks)
-                    if (partial and use_grounded)
+                    if (partial and answer_grounded)
                     else []
                 ),
                 status="interrupted" if partial else "failed",
@@ -459,7 +476,7 @@ async def stream_buddy_chat(
         is_not_found = final_answer == NOT_FOUND_MESSAGE
         verified_citations = (
             extract_verified_citations(final_answer, retrieved_chunks)
-            if (use_grounded and not is_not_found)
+            if (answer_grounded and not is_not_found)
             else []
         )
 
@@ -478,7 +495,7 @@ async def stream_buddy_chat(
                 "status": "completed",
                 "follow_ups": get_deterministic_followups(
                     mode=payload.mode,
-                    grounded=use_grounded,
+                    grounded=answer_grounded,
                     citations=verified_citations,
                     is_not_found=is_not_found,
                 ),

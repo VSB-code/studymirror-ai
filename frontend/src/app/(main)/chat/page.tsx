@@ -391,6 +391,10 @@ function ChatWorkspace() {
         );
       } else {
         const msg = err instanceof Error ? err.message : "Could not reach AI Buddy.";
+        const recoveryHint =
+          grounded && mode !== "solve"
+            ? "Please retry, or switch off Grounded PDF Citations to ask generally."
+            : "Please retry.";
         setError(msg);
         setMessages((prev) =>
           prev.map((m) =>
@@ -399,7 +403,7 @@ function ChatWorkspace() {
                   ...m,
                   content: m.content
                     ? `${m.content}\n\n**Response interrupted:** ${msg}`
-                    : `**AI Buddy couldn't reply:** ${msg}\n\nPlease retry, or switch off Grounded PDF Citations to ask generally.`,
+                    : `**AI Buddy couldn't reply:** ${msg}\n\n${recoveryHint}`,
                   error: true,
                   status: "failed",
                   streaming: false,
