@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pathlib import Path
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from pydantic import Field
@@ -6,7 +7,12 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore")
+    # Resolve the backend .env from this file so configuration works whether
+    # Uvicorn is launched from the repo root, backend/, or a process manager.
+    model_config = SettingsConfigDict(
+        env_file=Path(__file__).resolve().parents[2] / ".env",
+        extra="ignore",
+    )
 
     APP_NAME: str = "StudyMirror AI"
     DATABASE_URL: str = "postgresql+asyncpg://postgres:password@localhost:5432/studymirror"
@@ -31,7 +37,7 @@ class Settings(BaseSettings):
     OPENAI_CHAT_MODEL: str = "gpt-6-luna"
     ANTHROPIC_CHAT_MODEL: str = "claude-sonnet-5"
     MISTRAL_CHAT_MODEL: str = "mistral-small-latest"
-    GROQ_CHAT_MODEL: str = "llama-3.3-70b-versatile"
+    GROQ_CHAT_MODEL: str = "openai/gpt-oss-120b"
     OPENROUTER_CHAT_MODEL: str = "meta-llama/llama-3.3-70b-instruct:free"
     # Embedding calls must request this output dimensionality to match chunks.embedding.
     EMBEDDING_DIM: int = 768

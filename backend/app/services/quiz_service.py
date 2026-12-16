@@ -41,7 +41,7 @@ def _option_parts(option: str) -> tuple[str | None, str]:
 class GeneratedMCQ(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    topic_id: int = Field(gt=0, description="Exact integer TOPIC_ID from the provided context")
+    topic_id: int = Field(ge=1, description="Exact integer TOPIC_ID from the provided context")
     prompt: str = Field(min_length=10, description="Clear exam-style multiple choice question")
     options: list[str] = Field(
         min_length=4,

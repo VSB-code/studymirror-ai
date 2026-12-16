@@ -26,9 +26,9 @@ class GroqFallbackProvider:
     def __init__(
         self,
         api_key: str,
-        model: str = "llama-3.3-70b-versatile",
+        model: str = "openai/gpt-oss-120b",
         timeout_seconds: float = 45.0,
-        max_tokens: int = 2048,
+        max_tokens: int = 4096,
         temperature: float = 0.2,
     ) -> None:
         if not api_key or not api_key.strip():
@@ -64,7 +64,7 @@ class GroqFallbackProvider:
         payload = {
             "model": self.model,
             "temperature": self.temperature if temperature is None else temperature,
-            "max_tokens": self.max_tokens,
+            "max_completion_tokens": self.max_tokens,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": system},

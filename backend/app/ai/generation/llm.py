@@ -36,6 +36,10 @@ _PROVIDERS = {
 class AIProviderUnavailable(RuntimeError):
     """No configured provider could produce a validated response."""
 
+    def __init__(self, message: str, *, failure_summary: str | None = None) -> None:
+        super().__init__(message)
+        self.failure_summary = failure_summary
+
 
 def _provider_order() -> list[str]:
     primary = settings.AI_PRIMARY_PROVIDER.strip().lower()
@@ -70,8 +74,10 @@ async def generate_structured_with_metadata(
         if _PROVIDERS[name][1]().strip()
     ]
     if not available:
+        logger.error("AI generation is not configured: no provider API keys were found")
         raise AIProviderUnavailable(
-            "No AI provider API key is configured; set GEMINI_API_KEY or a fallback provider key."
+            "No AI provider API key is configured; set GEMINI_API_KEY or a fallback provider key.",
+            failure_summary="No provider API keys were loaded by the backend.",
         )
     if len(available) == 1:
         logger.warning(
@@ -80,6 +86,7 @@ async def generate_structured_with_metadata(
 
     timeout = min(settings.LLM_TIMEOUT_SECONDS, settings.AI_PROVIDER_TIMEOUT_SECONDS)
     failures: list[str] = []
+    safe_failures: list[str] = []
     # Providers on a quota cooldown are skipped entirely; only use them if every
     # configured provider is in cooldown.
     active = [name for name in available if not is_provider_cooling_down(name)]
@@ -118,6 +125,8 @@ async def generate_structured_with_metadata(
                 except Exception as exc:
                     http_status = get_http_status_code(exc)
                     failures.append(f"{name}:{type(exc).__name__}:{http_status or 'no_http_status'}:{exc!r}")
+                    status_detail = f"HTTP {http_status}" if http_status else type(exc).__name__
+                    safe_failures.append(f"{name}: {status_detail}")
                     logger.warning(
                         "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s error=%r",
                         name,
@@ -128,10 +137,16 @@ async def generate_structured_with_metadata(
                     )
     except TimeoutError as exc:
         logger.warning("AI provider orchestration exceeded its total deadline")
-        raise AIProviderUnavailable("AI generation exceeded its time budget") from exc
+        raise AIProviderUnavailable(
+            "AI generation exceeded its time budget",
+            failure_summary="Configured providers exceeded the request time limit.",
+        ) from exc
 
     logger.error("All configured AI providers failed providers=%s", ",".join(failures))
-    raise AIProviderUnavailable("All configured AI providers failed to generate a valid response")
+    raise AIProviderUnavailable(
+        "All configured AI providers failed to generate a valid response",
+        failure_summary="Provider results: " + "; ".join(safe_failures),
+    )
 
 
 async def generate_structured(

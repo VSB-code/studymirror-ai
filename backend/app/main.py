@@ -34,10 +34,13 @@ async def handle_ai_provider_unavailable(
     request: Request, exc: AIProviderUnavailable
 ) -> JSONResponse:
     logger.warning("AI generation unavailable for %s %s: %r", request.method, request.url.path, exc)
+    detail = "AI generation is temporarily unavailable. Check provider settings or try again shortly."
+    if exc.failure_summary:
+        detail = f"{detail} {exc.failure_summary}"
     return JSONResponse(
         status_code=503,
         content={
-            "detail": "AI generation is temporarily unavailable. Check provider settings or try again shortly."
+            "detail": detail
         },
     )
 

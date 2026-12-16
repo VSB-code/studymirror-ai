@@ -41,12 +41,16 @@ def test_ai_provider_failure_returns_service_unavailable():
 
     @test_app.get("/ai")
     async def fail_generation():
-        raise AIProviderUnavailable("provider timed out")
+        raise AIProviderUnavailable(
+            "provider timed out",
+            failure_summary="Provider results: Gemini: HTTP 429; Groq: HTTP 404",
+        )
 
     response = TestClient(test_app).get("/ai")
     assert response.status_code == 503
     assert response.json() == {
-        "detail": "AI generation is temporarily unavailable. Check provider settings or try again shortly."
+        "detail": "AI generation is temporarily unavailable. Check provider settings or try again shortly. "
+        "Provider results: Gemini: HTTP 429; Groq: HTTP 404"
     }
 
 
@@ -64,6 +68,13 @@ def test_registration_and_login_schema_validation():
 def test_cors_origins_trim_spaces_and_trailing_slashes():
     config = Settings(CORS_ORIGINS=" https://one.example/ ,http://localhost:3001/// , ")
     assert config.cors_origin_list == ["https://one.example", "http://localhost:3001"]
+
+
+def test_backend_env_file_is_independent_of_process_working_directory():
+    from pathlib import Path
+
+    configured_env = Path(Settings.model_config["env_file"])
+    assert configured_env.resolve() == (Path(__file__).resolve().parents[1] / ".env")
 
 
 @pytest.mark.asyncio

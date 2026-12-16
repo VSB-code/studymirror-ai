@@ -25,7 +25,10 @@ async def test_groq_provider_validates_json_and_returns_usage():
     )
 
     class FakeClient:
+        payload = None
+
         async def post(self, *_args, **_kwargs):
+            self.payload = _kwargs.get("json")
             return response
 
         async def aclose(self):
@@ -33,7 +36,8 @@ async def test_groq_provider_validates_json_and_returns_usage():
 
     provider = GroqFallbackProvider(api_key="test-key")
     await provider._client.aclose()
-    provider._client = FakeClient()
+    fake_client = FakeClient()
+    provider._client = fake_client
     try:
         result = await provider.generate_structured(prompt="answer", response_schema=SampleResponse)
     finally:
@@ -43,6 +47,8 @@ async def test_groq_provider_validates_json_and_returns_usage():
     assert result.provider == "groq"
     assert result.input_tokens == 12
     assert result.output_tokens == 3
+    assert fake_client.payload["max_completion_tokens"] == 4096
+    assert "max_tokens" not in fake_client.payload
 
 
 @pytest.mark.asyncio
