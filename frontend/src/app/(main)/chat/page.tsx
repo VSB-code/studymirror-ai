@@ -19,7 +19,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { api, getApiError } from "@/lib/api";
+import { API_BASE_URL, API_CONFIGURATION_ERROR, api, getApiError } from "@/lib/api";
 import { getStoredUser, getToken } from "@/lib/auth";
 import { parseSSEBlocks } from "@/lib/sse";
 import { MarkdownRenderer } from "@/features/chat/MarkdownRenderer";
@@ -88,7 +88,6 @@ const MODES: {
   },
 ];
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1";
 const CHAT_CLIENT_TIMEOUT_MS = 90_000;
 
 function CopyButton({ text }: { text: string }) {
@@ -238,6 +237,10 @@ function ChatWorkspace() {
   const sendPrompt = async (promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming || sendingRef.current) return;
+    if (API_CONFIGURATION_ERROR) {
+      setError(API_CONFIGURATION_ERROR);
+      return;
+    }
     if (grounded && !selectedDocId) {
       setError("Select an indexed PDF or switch Grounded Mode OFF to ask general questions.");
       return;
@@ -268,7 +271,7 @@ function ChatWorkspace() {
 
     try {
       const token = getToken();
-      const response = await fetch(`${API_BASE}/chat/stream`, {
+      const response = await fetch(`${API_BASE_URL}/chat/stream`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",

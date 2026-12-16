@@ -1,12 +1,27 @@
 import axios from "axios";
 import { clearAuth, getToken } from "@/lib/auth";
 
+const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+const isProduction = process.env.NODE_ENV === "production";
+
+export const API_CONFIGURATION_ERROR =
+  isProduction && !configuredApiUrl
+    ? "Backend URL is missing from this production build. Set NEXT_PUBLIC_API_URL to the deployed API URL ending in /api/v1, then rebuild the frontend."
+    : null;
+
+export const API_BASE_URL = (
+  configuredApiUrl || (isProduction ? "" : "http://localhost:8000/api/v1")
+).replace(/\/+$/, "");
+
 export const api = axios.create({
-  baseURL: process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000/api/v1",
+  baseURL: API_BASE_URL,
   timeout: 95000,
 });
 
 api.interceptors.request.use((config) => {
+  if (API_CONFIGURATION_ERROR) {
+    return Promise.reject(new Error(API_CONFIGURATION_ERROR));
+  }
   const token = getToken();
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
@@ -29,6 +44,8 @@ api.interceptors.response.use(
 );
 
 export function getApiError(error: unknown, fallback = "Something went wrong."): string {
+  if (API_CONFIGURATION_ERROR) return API_CONFIGURATION_ERROR;
+
   if (axios.isAxiosError(error)) {
     const detail = error.response?.data?.detail;
     if (typeof detail === "string") return detail;
@@ -42,7 +59,8 @@ export function getApiError(error: unknown, fallback = "Something went wrong."):
       return "The request timed out. Please try again with a more specific question.";
     }
     if (!error.response) {
-      return "Could not reach the API. Check the backend URL and CORS settings.";
+      const origin = typeof window !== "undefined" ? window.location.origin : "this frontend";
+      return `Could not reach the backend. Confirm the API URL, make sure the backend is running, and allow ${origin} in backend CORS_ORIGINS.`;
     }
   }
   return fallback;

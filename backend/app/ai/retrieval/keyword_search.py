@@ -22,7 +22,18 @@ async def search_by_keyword(
     rank = func.ts_rank_cd(text_vector, text_query).label("rank")
 
     statement = (
-        select(Chunk, rank)
+        # Select only columns present in the baseline chunks table. This lets
+        # keyword retrieval keep working when the optional embedding-profile
+        # migration is missing or vector retrieval is unavailable.
+        select(
+            Chunk.id,
+            Chunk.document_id,
+            Chunk.topic_id,
+            Chunk.page_number,
+            Chunk.chunk_index,
+            Chunk.content,
+            rank,
+        )
         .where(
             Chunk.document_id == document_id,
             text_vector.op("@@")(text_query),
@@ -31,4 +42,17 @@ async def search_by_keyword(
         .limit(limit)
     )
     rows = (await db.execute(statement)).all()
-    return [(row[0], float(row[1])) for row in rows]
+    return [
+        (
+            Chunk(
+                id=row.id,
+                document_id=row.document_id,
+                topic_id=row.topic_id,
+                page_number=row.page_number,
+                chunk_index=row.chunk_index,
+                content=row.content,
+            ),
+            float(row.rank),
+        )
+        for row in rows
+    ]
