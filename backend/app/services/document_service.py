@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,17 @@ from app.models.document import Document
 from app.models.topic import Topic
 
 logger = logging.getLogger(__name__)
+
+
+def clean_topic_name(name: str) -> str:
+    name = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name)
+    name = re.sub(r"\s+", " ", name).strip()
+    aliases = {
+        "Code Division Multiple Access": "Code Division Multiple Access (CDMA)",
+        "Time Division Multiple Access": "Time Division Multiple Access (TDMA)",
+        "Carrier Sense Multiple Access": "Carrier Sense Multiple Access (CSMA)",
+    }
+    return aliases.get(name, name)
 
 
 async def create_document_record(
@@ -110,7 +122,7 @@ async def process_document_background(document_id: int, file_bytes: bytes) -> No
             topic_rows = [
                 Topic(
                     document_id=document.id,
-                    name=topic.name[:200],
+                    name=clean_topic_name(topic.name)[:200],
                     summary=topic.summary,
                 )
                 for topic in extracted_topics

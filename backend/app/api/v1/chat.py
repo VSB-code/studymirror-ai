@@ -400,6 +400,7 @@ async def stream_buddy_chat(
                     "conversation_id": conv_id,
                     "citations": [],
                     "status": "completed",
+                    "grounded": True,
                     "follow_ups": get_deterministic_followups(
                         mode=payload.mode,
                         grounded=True,
@@ -493,6 +494,7 @@ async def stream_buddy_chat(
                 "conversation_id": conv_id,
                 "citations": verified_citations,
                 "status": "completed",
+                "grounded": answer_grounded,
                 "follow_ups": get_deterministic_followups(
                     mode=payload.mode,
                     grounded=answer_grounded,

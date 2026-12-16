@@ -37,6 +37,7 @@ interface BuddyMessage extends ChatMessage {
   followUps?: string[];
   streaming?: boolean;
   error?: boolean;
+  grounded?: boolean;
 }
 
 const MODES: {
@@ -192,7 +193,12 @@ function ChatWorkspace() {
         if (latestConversation) {
           const { data } = await api.get<ChatMessage[]>(`/chat/conversations/${latestConversation.id}/messages`);
           setConversationId(latestConversation.id);
-          setMessages(data);
+          setMessages(
+            data.map((message) => ({
+              ...message,
+              grounded: Boolean(latestConversation.document_id),
+            }))
+          );
         } else {
           setMessages([]);
           setConversationId(null);
@@ -212,8 +218,14 @@ function ChatWorkspace() {
   const loadConversation = async (convId: number) => {
     try {
       const { data } = await api.get<ChatMessage[]>(`/chat/conversations/${convId}/messages`);
+      const selectedConversation = conversations.find((conversation) => conversation.id === convId);
       setConversationId(convId);
-      setMessages(data);
+      setMessages(
+        data.map((message) => ({
+          ...message,
+          grounded: Boolean(selectedConversation?.document_id),
+        }))
+      );
       setShowHistory(false);
       setError(null);
     } catch (err) {
@@ -258,7 +270,15 @@ function ChatWorkspace() {
     setMessages((prev) => [
       ...prev,
       { id: userMsgId, role: "user", content: trimmed, citations: [], created_at: new Date().toISOString() },
-      { id: assistantMsgId, role: "assistant", content: "", citations: [], streaming: true, created_at: new Date().toISOString() },
+      {
+        id: assistantMsgId,
+        role: "assistant",
+        content: "",
+        citations: [],
+        grounded: grounded && Boolean(selectedDocId),
+        streaming: true,
+        created_at: new Date().toISOString(),
+      },
     ]);
 
     const controller = new AbortController();
@@ -319,6 +339,13 @@ function ChatWorkspace() {
 
           if (event.event === "meta") {
             if (parsed.conversation_id) setConversationId(parsed.conversation_id);
+            if (typeof parsed.grounded === "boolean") {
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantMsgId ? { ...m, grounded: parsed.grounded } : m
+                )
+              );
+            }
             if (Array.isArray(parsed.citations)) {
               setMessages((prev) =>
                 prev.map((m) =>
@@ -344,6 +371,7 @@ function ChatWorkspace() {
                   ? {
                       ...m,
                       citations: Array.isArray(parsed.citations) ? parsed.citations : m.citations,
+                      grounded: typeof parsed.grounded === "boolean" ? parsed.grounded : m.grounded,
                       followUps: Array.isArray(parsed.follow_ups) ? parsed.follow_ups : [],
                       status: "completed",
                       streaming: false,
@@ -647,7 +675,10 @@ function ChatWorkspace() {
                         </p>
                       )}
 
-                      <SourceCitation citations={msg.citations} />
+                      <SourceCitation
+                        citations={msg.citations}
+                        grounded={msg.grounded && msg.status === "completed"}
+                      />
 
                       {/* Action Row: Copy + Read-Aloud */}
                       {!msg.streaming && msg.content && !msg.error && msg.status !== "failed" && msg.status !== "interrupted" && (
