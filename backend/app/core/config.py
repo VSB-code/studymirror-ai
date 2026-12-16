@@ -17,8 +17,10 @@ class Settings(BaseSettings):
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
     MISTRAL_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
+    OPENROUTER_API_KEY: str = ""
     AI_PRIMARY_PROVIDER: str = "gemini"
-    AI_FALLBACK_PROVIDERS: str = "openai,anthropic,mistral"
+    AI_FALLBACK_PROVIDERS: str = "openai,anthropic,mistral,groq"
     AI_PROVIDER_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
     AI_ORCHESTRATION_TIMEOUT_SECONDS: float = Field(default=85, gt=0)
 
@@ -29,6 +31,8 @@ class Settings(BaseSettings):
     OPENAI_CHAT_MODEL: str = "gpt-6-luna"
     ANTHROPIC_CHAT_MODEL: str = "claude-sonnet-5"
     MISTRAL_CHAT_MODEL: str = "mistral-small-latest"
+    GROQ_CHAT_MODEL: str = "llama-3.3-70b-versatile"
+    OPENROUTER_CHAT_MODEL: str = "meta-llama/llama-3.3-70b-instruct:free"
     # Embedding calls must request this output dimensionality to match chunks.embedding.
     EMBEDDING_DIM: int = 768
     EMBED_BATCH_SIZE: int = Field(default=16, ge=1, le=100)

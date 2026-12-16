@@ -1,4 +1,5 @@
 import logging
+from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -6,13 +7,24 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
 from app.ai.generation.llm import AIProviderUnavailable
+from app.ai.providers import groq
 from app.api.router import api_router
 from app.core.config import settings
 from app.db.session import AsyncSessionLocal
 
 logger = logging.getLogger(__name__)
 
-api_app = FastAPI(title=settings.APP_NAME)
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    await groq.startup()
+    try:
+        yield
+    finally:
+        await groq.shutdown()
+
+
+api_app = FastAPI(title=settings.APP_NAME, lifespan=lifespan)
 
 api_app.include_router(api_router)
 

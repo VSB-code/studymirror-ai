@@ -4,9 +4,14 @@ from typing import TypeVar
 
 from pydantic import BaseModel
 
-from app.ai.providers import anthropic, gemini, mistral, openai
+from app.ai.providers import anthropic, gemini, groq, mistral, openai, openrouter
 from app.ai.providers.base import ProviderResult
-from app.ai.retry import call_with_retry, get_http_status_code
+from app.ai.retry import (
+    call_with_retry,
+    get_http_status_code,
+    is_provider_cooling_down,
+    mark_provider_cooling_down,
+)
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -20,6 +25,12 @@ _PROVIDERS = {
     "openai": (openai.generate, lambda: settings.OPENAI_API_KEY, settings.OPENAI_CHAT_MODEL),
     "anthropic": (anthropic.generate, lambda: settings.ANTHROPIC_API_KEY, settings.ANTHROPIC_CHAT_MODEL),
     "mistral": (mistral.generate, lambda: settings.MISTRAL_API_KEY, settings.MISTRAL_CHAT_MODEL),
+    "groq": (groq.generate, lambda: settings.GROQ_API_KEY, settings.GROQ_CHAT_MODEL),
+    "openrouter": (
+        openrouter.generate,
+        lambda: settings.OPENROUTER_API_KEY,
+        settings.OPENROUTER_CHAT_MODEL,
+    ),
 }
 
 
@@ -70,9 +81,14 @@ async def generate_structured_with_metadata(
 
     timeout = min(settings.LLM_TIMEOUT_SECONDS, settings.AI_PROVIDER_TIMEOUT_SECONDS)
     failures: list[str] = []
+    # Providers on a quota cooldown are skipped entirely; only use them if every
+    # configured provider is in cooldown.
+    ordered = _provider_order()
+    active = [name for name in ordered if not is_provider_cooling_down(name)]
+    candidates = active or ordered
     try:
         async with asyncio.timeout(settings.AI_ORCHESTRATION_TIMEOUT_SECONDS):
-            for name in available:
+            for name in candidates:
                 adapter, _, configured_model = _PROVIDERS[name]
                 selected_model = model if name == "gemini" and model else configured_model
                 try:
@@ -87,6 +103,7 @@ async def generate_structured_with_metadata(
                         timeout_seconds=timeout,
                         max_attempts=settings.LLM_MAX_ATTEMPTS,
                         operation_name=f"{name} structured generation",
+                        provider_name=name,
                     )
                     logger.info(
                         "AI generation succeeded provider=%s model=%s input_tokens=%s output_tokens=%s",
