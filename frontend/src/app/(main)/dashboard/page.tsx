@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import {
   AlertTriangle,
@@ -11,13 +12,17 @@ import {
   CheckSquare,
   FileText,
   MessageSquareText,
+  Target,
+  Timer,
   Upload,
 } from "lucide-react";
 import { api, getApiError } from "@/lib/api";
+import { PomodoroModal } from "@/features/wellbeing/PomodoroModal";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import type { DocumentOut, WeaknessAnalyticsResponse, WeeklyActivityResponse } from "@/types/api";
+import type { DocumentOut, TopicProgress, WeaknessAnalyticsResponse, WeeklyActivityResponse } from "@/types/api";
 
 export default function DashboardPage() {
+  const [focusTopic, setFocusTopic] = useState<string | null>(null);
   const documentsQuery = useQuery({
     queryKey: ["documents"],
     queryFn: async () => (await api.get<DocumentOut[]>("/documents")).data,
@@ -41,9 +46,18 @@ export default function DashboardPage() {
   const loading = documentsQuery.isLoading || analyticsQuery.isLoading || activityQuery.isLoading;
   const failed = documentsQuery.isError || analyticsQuery.isError || activityQuery.isError;
   const dashboardError = documentsQuery.error ?? analyticsQuery.error ?? activityQuery.error;
-  const testedTopicCount = analytics?.topics.filter((topic) => topic.total_attempts > 0).length ?? 0;
   const nextTopic = analytics?.topics.find((topic) => topic.status === "weak")
+    ?? analytics?.topics.find((topic) => topic.status === "needs_review")
     ?? analytics?.topics.find((topic) => topic.status === "untested");
+  const weakTopicsInDocument = nextTopic
+    ? analytics?.topics.some((topic) => topic.document_id === nextTopic.document_id && topic.status === "weak") ?? false
+    : false;
+  const topicGroups = new Map<number, { title: string; topics: TopicProgress[] }>();
+  for (const topic of analytics?.topics.slice(0, 6) ?? []) {
+    const group = topicGroups.get(topic.document_id) ?? { title: topic.document_title, topics: [] };
+    group.topics.push(topic);
+    topicGroups.set(topic.document_id, group);
+  }
 
   const readyDocs = docs.filter((d) => d.status === "ready").length;
 
@@ -80,12 +94,12 @@ export default function DashboardPage() {
 
         <div className="rounded-xl border border-slate-200 bg-white p-5">
           <div className="flex items-center justify-between text-slate-500">
-            <span className="text-xs font-medium uppercase">Weak Topics (&lt;60%)</span>
+            <span className="text-xs font-medium uppercase">Weak Topics</span>
             <AlertTriangle className="h-4 w-4 text-red-500" />
           </div>
           <p className="mt-2 text-3xl font-bold text-red-600">{analytics ? analytics.weak_count : loading ? "—" : "Unavailable"}</p>
           <p className="mt-1 text-xs text-slate-500">
-            {analytics ? `of ${analytics.total_topics} extracted syllabus topics` : "Topic totals unavailable"}
+            {analytics ? `Below ${analytics.weakness_threshold}% after ${analytics.minimum_attempts}+ question attempts · of ${analytics.total_topics} topics` : "Topic totals unavailable"}
           </p>
         </div>
 
@@ -95,7 +109,7 @@ export default function DashboardPage() {
             <BarChart3 className="h-4 w-4 text-emerald-600" />
           </div>
           <p className="mt-2 text-3xl font-bold text-slate-900">
-            {analytics ? (testedTopicCount ? `${analytics.average_accuracy}%` : "Not tested") : loading ? "—" : "Unavailable"}
+            {analytics ? (analytics.tested_topic_mastery === null ? "Not tested" : `${analytics.tested_topic_mastery}%`) : loading ? "—" : "Unavailable"}
           </p>
           <p className="mt-1 text-xs text-slate-500">Across tested topics</p>
         </div>
@@ -103,14 +117,29 @@ export default function DashboardPage() {
 
       <section className="grid gap-4 lg:grid-cols-2" aria-label="Recommended learning actions">
         <article className="rounded-xl border border-indigo-100 bg-indigo-50 p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Recommended next step</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-indigo-700">Study Coach · priority recommendation</p>
           {nextTopic ? (
             <>
-              <h2 className="mt-2 text-lg font-bold text-slate-950">{nextTopic.status === "weak" ? "Review" : "Start with"} {nextTopic.topic_name}</h2>
-              <p className="mt-1 text-sm text-slate-700">From {nextTopic.document_title}. {nextTopic.status === "weak" ? `Current accuracy: ${nextTopic.accuracy}%.` : "This topic has not been tested yet."}</p>
-              <Link href={`/quiz?document_id=${nextTopic.document_id}${nextTopic.status === "weak" ? "&weak_only=true" : ""}`} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700">
-                {nextTopic.status === "weak" ? "Start weak-topic drill" : "Start diagnostic quiz"} <ArrowRight aria-hidden="true" className="h-4 w-4" />
-              </Link>
+              <h2 className="mt-2 text-lg font-bold text-slate-950">{nextTopic.topic_name}</h2>
+              <p className="mt-1 text-sm text-slate-700">Source document: {nextTopic.document_title}</p>
+              <div className="mt-3 grid gap-2 text-sm text-slate-700 sm:grid-cols-2">
+                <p>Accuracy: {nextTopic.total_attempts ? `${nextTopic.accuracy}%` : "No attempts yet"}</p>
+                <p>Question attempts: {nextTopic.total_attempts}</p>
+                <p>Incorrect answers: {nextTopic.total_attempts - nextTopic.correct_attempts}</p>
+                <p>Verified PDF pages: {nextTopic.source_pages.length ? nextTopic.source_pages.join(", ") : "Not available"}</p>
+              </div>
+              <p className="mt-3 text-sm text-slate-700">Estimated study time: 25 minutes (one focus session).</p>
+              <p className="mt-1 text-sm text-slate-700">Why this is next: {nextTopic.status === "weak" ? `${nextTopic.accuracy}% accuracy across ${nextTopic.total_attempts} answers is below the ${analytics?.weakness_threshold}% threshold after ${analytics?.minimum_attempts} attempts.` : nextTopic.status === "needs_review" ? `${nextTopic.total_attempts} answer${nextTopic.total_attempts === 1 ? "" : "s"} is not enough evidence to classify this topic; ${Math.max(0, (analytics?.minimum_attempts ?? 2) - nextTopic.total_attempts)} more are needed.` : "This topic has not been tested yet, so a diagnostic quiz can establish a baseline."}</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                <Link href={`/weaknesses?document_id=${nextTopic.document_id}&topic_id=${nextTopic.topic_id}`} className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-50">Review Topic</Link>
+                {weakTopicsInDocument ? (
+                  <Link href={`/quiz?document_id=${nextTopic.document_id}&weak_only=true`} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700"><Target aria-hidden="true" className="h-4 w-4" /> Start Weak Topic Drill</Link>
+                ) : (
+                  <Link href={`/quiz?document_id=${nextTopic.document_id}`} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-semibold text-white hover:bg-indigo-700">Start Diagnostic Quiz <ArrowRight aria-hidden="true" className="h-4 w-4" /></Link>
+                )}
+                <button type="button" onClick={() => setFocusTopic(nextTopic.topic_name)} className="inline-flex items-center gap-2 rounded-lg border border-indigo-300 bg-white px-3.5 py-2 text-sm font-semibold text-indigo-800 hover:bg-indigo-50"><Timer aria-hidden="true" className="h-4 w-4" /> Start Focus Session</button>
+              </div>
+              {!weakTopicsInDocument && <p className="mt-3 text-xs text-slate-600">No weak topics qualify for a drill in this document yet. The diagnostic quiz can collect more answers.</p>}
             </>
           ) : (
             <>
@@ -121,9 +150,9 @@ export default function DashboardPage() {
           )}
         </article>
         <article className="rounded-xl border border-slate-200 bg-white p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Study readiness estimate</p>
-          <p className="mt-2 text-3xl font-bold text-slate-900">{analytics ? `${analytics.exam_readiness}%` : loading ? "—" : "Unavailable"}</p>
-          <p className="mt-1 text-sm text-slate-600">Backend estimate: tested topic accuracy averaged across all extracted topics; untested topics count as 0. This is a progress indicator, not a validated exam prediction.</p>
+          <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Topic coverage</p>
+          <p className="mt-2 text-3xl font-bold text-slate-900">{analytics ? (analytics.total_topics ? `${analytics.topic_coverage}%` : "No topics") : loading ? "—" : "Unavailable"}</p>
+          <p className="mt-1 text-sm text-slate-600">{analytics ? `${analytics.tested_topic_count} of ${analytics.total_topics} extracted topics have at least one answered question.` : "Topic coverage unavailable"}</p>
         </article>
       </section>
 
@@ -132,11 +161,17 @@ export default function DashboardPage() {
           <div className="flex items-center gap-2">
             <Activity aria-hidden="true" className="h-5 w-5 text-indigo-600" />
             <div>
-              <h2 className="font-semibold text-slate-900">Weekly quiz activity</h2>
-              <p className="text-xs text-slate-500">Submitted quiz attempts by UTC date · last 7 days</p>
+              <h2 className="font-semibold text-slate-900">Quiz attempts (last 7 days)</h2>
+              <p className="text-xs text-slate-500">Submitted attempts grouped by UTC date</p>
             </div>
           </div>
-          {activityQuery.data && activityQuery.data.days.some((day) => day.quiz_attempts > 0) ? (
+          {activityQuery.data && (
+            <div className="mt-4 grid gap-3 sm:grid-cols-2" aria-label="Weekly quiz summary">
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Total attempts</p><p className="mt-1 text-xl font-bold text-slate-900">{activityQuery.data.total_attempts}</p></div>
+              <div className="rounded-lg bg-slate-50 p-3"><p className="text-xs text-slate-500">Average quiz score</p><p className="mt-1 text-xl font-bold text-slate-900">{activityQuery.data.average_quiz_score === null ? "No scores yet" : `${activityQuery.data.average_quiz_score}%`}</p></div>
+            </div>
+          )}
+          {activityQuery.data && activityQuery.data.total_attempts > 0 ? (
             <>
               <div className="mt-4 h-56" role="img" aria-label={`Bar chart showing ${activityQuery.data.days.reduce((sum, day) => sum + day.quiz_attempts, 0)} quiz attempts over the last seven UTC dates`}>
                 <ResponsiveContainer width="100%" height="100%">
@@ -160,7 +195,7 @@ export default function DashboardPage() {
           ) : activityQuery.isError ? (
             <p className="mt-6 text-sm text-rose-700">Weekly activity could not be loaded.</p>
           ) : (
-            <p className="mt-6 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">No quiz attempts recorded this week yet. Complete a quiz and your activity will appear here.</p>
+            <p className="mt-6 rounded-lg bg-slate-50 p-4 text-sm text-slate-600">No quiz attempts yet. Take a diagnostic quiz to start tracking your learning activity.</p>
           )}
         </article>
 
@@ -168,19 +203,9 @@ export default function DashboardPage() {
           <h2 className="font-semibold text-slate-900">Topic mastery</h2>
           <p className="mt-1 text-xs text-slate-500">Based on quiz results for topics extracted from your PDFs</p>
           {analytics?.topics.length ? (
-            <ul className="mt-4 space-y-3">
-              {analytics.topics.slice(0, 6).map((topic) => (
-                <li key={topic.topic_id} className="rounded-lg border border-slate-100 p-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="font-medium text-slate-900">{topic.topic_name}</span>
-                    <span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${topic.status === "weak" ? "bg-rose-50 text-rose-800" : topic.status === "strong" ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
-                      {topic.status === "untested" ? "Not tested" : `${topic.accuracy}% · ${topic.status}`}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs text-slate-500">{topic.document_title} · {topic.total_attempts} question attempts</p>
-                </li>
-              ))}
-            </ul>
+            <div className="mt-4 space-y-4">
+              {[...topicGroups.entries()].map(([documentId, group]) => <section key={documentId} aria-labelledby={`dashboard-document-${documentId}`}><h3 id={`dashboard-document-${documentId}`} className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-500">{group.title}</h3><ul className="space-y-2">{group.topics.map((topic) => <li key={topic.topic_id} className="rounded-lg border border-slate-100 p-3"><div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium text-slate-900">{topic.topic_name}</span><span className={`rounded-full px-2.5 py-1 text-xs font-semibold ${topic.status === "weak" ? "bg-rose-50 text-rose-800" : topic.status === "strong" ? "bg-emerald-50 text-emerald-800" : topic.status === "needs_review" ? "bg-amber-50 text-amber-900" : "bg-slate-100 text-slate-700"}`}>{topic.status === "untested" ? "Not tested" : topic.status === "needs_review" ? "Needs review" : `${topic.accuracy}% · ${topic.status}`}</span></div><p className="mt-1 text-xs text-slate-500">{topic.total_attempts} question attempts</p></li>)}</ul></section>)}
+            </div>
           ) : analyticsQuery.isLoading ? (
             <p className="mt-6 text-sm text-slate-600" role="status">Loading topic results…</p>
           ) : analyticsQuery.isError ? (
@@ -218,7 +243,7 @@ export default function DashboardPage() {
           {
             href: "/quiz",
             title: "3. Diagnose Gaps",
-            desc: "Auto-generated MCQs that flag topics below 60%.",
+            desc: "Grounded MCQs that track mastery after enough answers.",
             icon: CheckSquare,
           },
           {
@@ -244,6 +269,7 @@ export default function DashboardPage() {
           </Link>
         ))}
       </div>
+      <PomodoroModal open={focusTopic !== null} onClose={() => setFocusTopic(null)} topicLabel={focusTopic ?? undefined} />
     </div>
   );
 }

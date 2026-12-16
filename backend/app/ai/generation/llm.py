@@ -56,6 +56,11 @@ def _provider_order() -> list[str]:
     return list(dict.fromkeys([primary, *fallbacks]))
 
 
+def configured_provider_names() -> list[str]:
+    """Return configured provider names in failover order without exposing credentials."""
+    return [name for name in _provider_order() if _PROVIDERS[name][1]().strip()]
+
+
 async def generate_structured_with_metadata(
     *,
     prompt: str,
@@ -69,10 +74,7 @@ async def generate_structured_with_metadata(
     Model hints from existing call sites are Gemini-specific (for example, the
     fast topic model). Other providers use their own configured model names.
     """
-    available = [
-        name for name in _provider_order()
-        if _PROVIDERS[name][1]().strip()
-    ]
+    available = configured_provider_names()
     if not available:
         logger.error("AI generation is not configured: no provider API keys were found")
         raise AIProviderUnavailable(
@@ -85,7 +87,6 @@ async def generate_structured_with_metadata(
         )
 
     timeout = min(settings.LLM_TIMEOUT_SECONDS, settings.AI_PROVIDER_TIMEOUT_SECONDS)
-    failures: list[str] = []
     safe_failures: list[str] = []
     # Providers on a quota cooldown are skipped entirely; only use them if every
     # configured provider is in cooldown.
@@ -124,16 +125,14 @@ async def generate_structured_with_metadata(
                     raise
                 except Exception as exc:
                     http_status = get_http_status_code(exc)
-                    failures.append(f"{name}:{type(exc).__name__}:{http_status or 'no_http_status'}:{exc!r}")
                     status_detail = f"HTTP {http_status}" if http_status else type(exc).__name__
                     safe_failures.append(f"{name}: {status_detail}")
                     logger.warning(
-                        "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s error=%r",
+                        "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s",
                         name,
                         selected_model,
                         type(exc).__name__,
                         http_status,
-                        exc,
                     )
     except TimeoutError as exc:
         logger.warning("AI provider orchestration exceeded its total deadline")
@@ -142,7 +141,7 @@ async def generate_structured_with_metadata(
             failure_summary="Configured providers exceeded the request time limit.",
         ) from exc
 
-    logger.error("All configured AI providers failed providers=%s", ",".join(failures))
+    logger.error("All configured AI providers failed providers=%s", "; ".join(safe_failures))
     raise AIProviderUnavailable(
         "All configured AI providers failed to generate a valid response",
         failure_summary="Provider results: " + "; ".join(safe_failures),

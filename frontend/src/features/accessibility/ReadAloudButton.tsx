@@ -9,6 +9,7 @@ export function ReadAloudButton({ text, language = "en-US" }: { text: string; la
 
   useEffect(() => {
     setSupported("speechSynthesis" in window);
+    return () => window.speechSynthesis?.cancel();
   }, []);
 
   const handleToggle = () => {
@@ -38,6 +39,7 @@ export function ReadAloudButton({ text, language = "en-US" }: { text: string; la
       onClick={handleToggle}
       className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-600 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
       aria-label={speaking ? "Stop reading aloud" : "Read aloud"}
+      aria-pressed={speaking}
     >
       {speaking ? <VolumeX className="h-3 w-3" /> : <Volume2 className="h-3 w-3" />}
       {speaking ? "Stop" : "Read Aloud"}

@@ -30,6 +30,9 @@ class Settings(BaseSettings):
     AI_PROVIDER_TIMEOUT_SECONDS: float = Field(default=60, gt=0)
     AI_ORCHESTRATION_TIMEOUT_SECONDS: float = Field(default=85, gt=0)
 
+    WEAKNESS_ACCURACY_THRESHOLD: float = Field(default=60.0, ge=0.0, le=100.0)
+    WEAKNESS_MIN_ATTEMPTS: int = Field(default=2, ge=1, le=100)
+
     GEMINI_CHAT_MODEL: str = "gemini-3.8-flash"
     GEMINI_FAST_MODEL: str = "gemini-3.5-flash-lite"
     GEMINI_EMBED_MODEL: str = "gemini-embedding-2"

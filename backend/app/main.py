@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from app.ai.generation.llm import AIProviderUnavailable
+from app.ai.generation.llm import AIProviderUnavailable, configured_provider_names
 from app.ai.providers import groq
 from app.api.router import api_router
 from app.core.config import settings
@@ -58,6 +58,11 @@ async def readiness() -> JSONResponse:
         "pgvector": "error",
         "gemini": "ok" if settings.GEMINI_API_KEY.strip() else "missing",
     }
+    try:
+        configured_providers = configured_provider_names()
+        components["generation_providers"] = ",".join(configured_providers) or "missing"
+    except ValueError:
+        components["generation_providers"] = "invalid_configuration"
 
     try:
         async with AsyncSessionLocal() as session:
@@ -80,7 +85,12 @@ async def readiness() -> JSONResponse:
         # Do not return database URLs or driver errors in a public health response.
         components["database"] = "error"
 
-    ready = all(value == "ok" for value in components.values())
+    ready = (
+        components["database"] == "ok"
+        and components["pgvector"] == "ok"
+        and components["gemini"] == "ok"
+        and components["generation_providers"] not in {"missing", "invalid_configuration"}
+    )
     return JSONResponse(
         status_code=200 if ready else 503,
         content={"status": "ready" if ready else "not_ready", "components": components},

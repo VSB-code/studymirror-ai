@@ -1,13 +1,30 @@
+from typing import Literal
+
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.models.learning_progress import LearningProgress
+from app.models.topic import Topic
 
-WEAKNESS_THRESHOLD = 60.0
+TopicStatus = Literal["untested", "needs_review", "weak", "strong"]
 
 
-def is_weak_accuracy(accuracy: float) -> bool:
-    return accuracy < WEAKNESS_THRESHOLD
+def classify_topic_status(total_attempts: int, accuracy: float) -> TopicStatus:
+    """Classify a topic only after the configured minimum evidence is available."""
+    if total_attempts <= 0:
+        return "untested"
+    if total_attempts < settings.WEAKNESS_MIN_ATTEMPTS:
+        return "needs_review"
+    if accuracy < settings.WEAKNESS_ACCURACY_THRESHOLD:
+        return "weak"
+    return "strong"
+
+
+def is_weak_accuracy(accuracy: float, total_attempts: int | None = None) -> bool:
+    """Compatibility helper that applies the configured evidence threshold."""
+    attempts = settings.WEAKNESS_MIN_ATTEMPTS if total_attempts is None else total_attempts
+    return classify_topic_status(attempts, accuracy) == "weak"
 
 
 async def update_topic_progress(
@@ -24,7 +41,15 @@ async def update_topic_progress(
     if not topic_outcomes:
         return []
 
-    topic_ids = list(topic_outcomes.keys())
+    topic_ids = sorted(topic_outcomes)
+    # Serialize progress updates for the same topic, including the first insert,
+    # so simultaneous submissions from different quizzes cannot lose increments.
+    await db.execute(
+        select(Topic.id)
+        .where(Topic.id.in_(topic_ids))
+        .order_by(Topic.id.asc())
+        .with_for_update()
+    )
     result = await db.execute(
         select(LearningProgress).where(
             LearningProgress.user_id == user_id,
@@ -54,7 +79,7 @@ async def update_topic_progress(
         record.total_attempts += added_total
         record.correct_attempts += added_correct
         record.accuracy = round((record.correct_attempts / record.total_attempts) * 100.0, 1)
-        record.is_weak = is_weak_accuracy(record.accuracy)
+        record.is_weak = is_weak_accuracy(record.accuracy, record.total_attempts)
         updated_rows.append(record)
 
     await db.flush()

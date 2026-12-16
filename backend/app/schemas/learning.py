@@ -1,4 +1,6 @@
 from datetime import date
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -7,11 +9,12 @@ class TopicProgressOut(BaseModel):
     topic_name: str
     document_id: int
     document_title: str
+    source_pages: list[int]
     total_attempts: int
     correct_attempts: int
     accuracy: float
     is_weak: bool
-    status: str  # "weak" | "strong" | "untested"
+    status: Literal["weak", "strong", "untested", "needs_review"]
 
 
 class WeaknessAnalyticsResponse(BaseModel):
@@ -19,8 +22,17 @@ class WeaknessAnalyticsResponse(BaseModel):
     weak_count: int
     strong_count: int
     untested_count: int
-    average_accuracy: float
-    exam_readiness: float
+    needs_review_count: int
+    weakness_threshold: float
+    minimum_attempts: int
+    average_accuracy: float | None
+    tested_topic_mastery: float | None
+    topic_coverage: float
+    tested_topic_count: int
+    exam_readiness: float | None = Field(
+        deprecated=True,
+        description="Deprecated compatibility alias for tested_topic_mastery; not an exam prediction.",
+    )
     topics: list[TopicProgressOut]
 
 
@@ -31,6 +43,8 @@ class WeeklyActivityDay(BaseModel):
 
 
 class WeeklyActivityResponse(BaseModel):
+    total_attempts: int
+    average_quiz_score: float | None
     days: list[WeeklyActivityDay]
 
 

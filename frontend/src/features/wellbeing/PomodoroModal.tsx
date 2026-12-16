@@ -17,7 +17,45 @@ export function PomodoroModal({
   const [secondsLeft, setSecondsLeft] = useState(defaultMinutes * 60);
   const [running, setRunning] = useState(false);
   const [mode, setMode] = useState<"focus" | "break">("focus");
-  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const onCloseRef = useRef(onClose);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    if (!open) return;
+    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    closeButtonRef.current?.focus();
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const focusable = dialogRef.current?.querySelectorAll<HTMLElement>(
+        'button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+      );
+      if (!focusable?.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      previousFocus?.focus();
+    };
+  }, [open]);
 
   useEffect(() => {
     if (!open) {
@@ -30,26 +68,18 @@ export function PomodoroModal({
 
   useEffect(() => {
     if (!running) return;
-
-    intervalRef.current = setInterval(() => {
-      setSecondsLeft((s) => {
-        if (s <= 1) {
-          // Auto-switch focus <-> break
-          setMode((prev) => {
-            const next = prev === "focus" ? "break" : "focus";
-            setSecondsLeft(next === "focus" ? defaultMinutes * 60 : 5 * 60);
-            return next;
-          });
-          return 0;
-        }
-        return s - 1;
-      });
+    const interval = setInterval(() => {
+      setSecondsLeft((current) => Math.max(0, current - 1));
     }, 1000);
+    return () => clearInterval(interval);
+  }, [running]);
 
-    return () => {
-      if (intervalRef.current) clearInterval(intervalRef.current);
-    };
-  }, [running, defaultMinutes]);
+  useEffect(() => {
+    if (!running || secondsLeft !== 0) return;
+    const nextMode = mode === "focus" ? "break" : "focus";
+    setMode(nextMode);
+    setSecondsLeft(nextMode === "focus" ? defaultMinutes * 60 : 5 * 60);
+  }, [defaultMinutes, mode, running, secondsLeft]);
 
   if (!open) return null;
 
@@ -59,12 +89,12 @@ export function PomodoroModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-xs">
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="focus-session-title" className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl">
         <div className="flex items-center justify-between">
-          <h2 className="text-base font-bold text-slate-900">
+          <h2 id="focus-session-title" aria-live="polite" className="text-base font-bold text-slate-900">
             {mode === "focus" ? "Focus Session" : "Short Break"}
           </h2>
-          <button onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" aria-label="Close timer">
+          <button ref={closeButtonRef} type="button" onClick={onClose} className="rounded-lg p-1 text-slate-500 hover:bg-slate-100" aria-label="Close timer">
             <X className="h-4 w-4" />
           </button>
         </div>
@@ -72,7 +102,7 @@ export function PomodoroModal({
           <p className="mt-1 text-xs text-indigo-700 font-medium">Studying: {topicLabel}</p>
         )}
         <div className="my-6 text-center">
-          <p className="text-5xl font-bold tabular-nums text-slate-900">
+          <p role="timer" aria-live="off" className="text-5xl font-bold tabular-nums text-slate-900">
             {String(mins).padStart(2, "0")}:{String(secs).padStart(2, "0")}
           </p>
           <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-slate-100">

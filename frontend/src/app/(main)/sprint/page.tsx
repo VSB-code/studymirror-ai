@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import axios from "axios";
 import { FormEvent, useEffect, useState } from "react";
 import { CalendarClock, Check, LoaderCircle, RotateCcw } from "lucide-react";
 import { api, getApiError } from "@/lib/api";
@@ -19,6 +20,8 @@ export default function SprintPage() {
   const [examDate, setExamDate] = useState(() => dateInDays(7));
   const [profile, setProfile] = useState<User | null>(null);
   const [plan, setPlan] = useState<SprintPlanResponse | null>(null);
+  const [planEmpty, setPlanEmpty] = useState(false);
+  const [planLoading, setPlanLoading] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [pendingItemIds, setPendingItemIds] = useState<number[]>([]);
@@ -37,10 +40,23 @@ export default function SprintPage() {
   }, []);
 
   useEffect(() => {
-    if (!documentId) { setPlan(null); return; }
+    if (!documentId) { setPlan(null); setPlanEmpty(false); setPlanLoading(false); return; }
     let active = true;
     setPlan(null);
-    api.get<SprintPlanResponse>(`/revision/sprint/${documentId}`).then(({ data }) => { if (active) { setPlan(data); setExamDate(String(data.exam_date)); } }).catch(() => { if (active) setPlan(null); }).finally(() => { if (active) setLoading(false); });
+    setError("");
+    setPlanEmpty(false);
+    setPlanLoading(true);
+    api.get<SprintPlanResponse>(`/revision/sprint/${documentId}`).then(({ data }) => { if (active) { setPlan(data); setExamDate(String(data.exam_date)); } }).catch((err: unknown) => {
+      if (!active) return;
+      if (axios.isAxiosError(err) && err.response?.status === 404 && typeof err.response.data?.detail === "string" && err.response.data.detail.startsWith("No sprint plan generated")) {
+        setPlan(null);
+        setPlanEmpty(true);
+        return;
+      }
+      setPlan(null);
+      setPlanEmpty(false);
+      setError(getApiError(err, "Could not load the saved sprint plan."));
+    }).finally(() => { if (active) setPlanLoading(false); });
     return () => { active = false; };
   }, [documentId]);
 
@@ -52,6 +68,7 @@ export default function SprintPage() {
     try {
       const { data } = await api.post<SprintPlanResponse>("/revision/sprint", { document_id: documentId, exam_date: examDate });
       setPlan(data);
+      setPlanEmpty(false);
     } catch (err) {
       setError(getApiError(err, "Could not create your study plan."));
     } finally {
@@ -80,6 +97,7 @@ export default function SprintPage() {
     <div className="space-y-6">
       <header><p className="text-sm font-semibold uppercase tracking-wide text-indigo-600">Personalized timetable</p><h1 className="mt-1 text-3xl font-bold text-slate-950">Exam sprint</h1><p className="mt-2 text-sm text-slate-600">The plan gives weak topics priority and uses the session length and daily study time from your profile.</p></header>
       {error && <p role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</p>}
+      {planLoading && <p role="status" className="text-sm text-slate-600">Checking for a saved sprint plan…</p>}
       {loading ? <div className="flex items-center gap-2 text-sm text-slate-500"><LoaderCircle className="h-4 w-4 animate-spin" /> Loading your plan…</div> : documents.length === 0 ? <div className="rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600">Upload and process a PDF before building a sprint plan. <Link className="font-semibold text-indigo-700" href="/upload">Upload a PDF</Link></div> : <>
         <form onSubmit={generatePlan} className="grid gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm md:grid-cols-[1fr_220px_auto] md:items-end">
           <label className="text-sm font-medium text-slate-700">Study material<select value={documentId} onChange={(event) => setDocumentId(event.target.value ? Number(event.target.value) : "")} className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5"><option value="">Choose a ready PDF</option>{documents.map((document) => <option key={document.id} value={document.id} disabled={document.status !== "ready"}>{document.title}{document.status !== "ready" ? ` · ${document.status}` : ""}</option>)}</select></label>
@@ -87,6 +105,8 @@ export default function SprintPage() {
           <button type="submit" disabled={!documentId || selectedDocument?.status !== "ready" || busy} className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{busy ? <LoaderCircle className="h-4 w-4 animate-spin" /> : <RotateCcw className="h-4 w-4" />} {plan ? "Rebuild plan" : "Create my plan"}</button>
           {profile && <p className="text-xs text-slate-500 md:col-span-3">Your profile: {profile.preferred_session_minutes}-minute sessions · {profile.default_daily_hours} study hours per day. <Link className="font-semibold text-indigo-700" href="/settings">Edit preferences</Link></p>}
         </form>
+
+        {planEmpty && selectedDocument?.status === "ready" && <p role="status" className="rounded-xl border border-indigo-100 bg-indigo-50 p-4 text-sm text-indigo-900">No sprint plan exists for this PDF yet. Choose an exam date and create one when you are ready.</p>}
 
         {!selectedDocument && <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">Your PDFs are still processing. A sprint plan will be available when one is ready.</p>}
         {selectedDocument && selectedDocument.status !== "ready" && <p className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">This PDF is {selectedDocument.status}. Wait for processing to finish before creating a plan.</p>}

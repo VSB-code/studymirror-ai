@@ -109,11 +109,12 @@ export interface TopicProgress {
   topic_name: string;
   document_id: number;
   document_title: string;
+  source_pages: number[];
   total_attempts: number;
   correct_attempts: number;
   accuracy: number;
   is_weak: boolean;
-  status: "weak" | "strong" | "untested";
+  status: "weak" | "strong" | "untested" | "needs_review";
 }
 
 export interface WeaknessAnalyticsResponse {
@@ -121,8 +122,15 @@ export interface WeaknessAnalyticsResponse {
   weak_count: number;
   strong_count: number;
   untested_count: number;
-  average_accuracy: number;
-  exam_readiness: number;
+  needs_review_count: number;
+  weakness_threshold: number;
+  minimum_attempts: number;
+  average_accuracy: number | null;
+  tested_topic_mastery: number | null;
+  topic_coverage: number;
+  tested_topic_count: number;
+  /** Deprecated compatibility alias; this is not a validated exam prediction. */
+  exam_readiness: number | null;
   topics: TopicProgress[];
 }
 
@@ -133,6 +141,8 @@ export interface WeeklyActivityDay {
 }
 
 export interface WeeklyActivityResponse {
+  total_attempts: number;
+  average_quiz_score: number | null;
   days: WeeklyActivityDay[];
 }
 

@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AArrowDown, AArrowUp, Contrast, Eye, Moon, Sun, Timer } from "lucide-react";
+import { AArrowDown, AArrowUp, Contrast, Eye, Moon, Sun, Timer, Waves } from "lucide-react";
 import { useAppStore } from "@/store/useAppStore";
 import { PomodoroModal } from "@/features/wellbeing/PomodoroModal";
 
@@ -10,10 +10,12 @@ export function AccessibilityToolbar() {
     dyslexicFont,
     theme,
     highContrast,
+    reduceMotion,
     fontScale,
     toggleDyslexic,
     toggleTheme,
     toggleHighContrast,
+    toggleReduceMotion,
     increaseFontScale,
     decreaseFontScale,
     resetFontScale,
@@ -28,7 +30,7 @@ export function AccessibilityToolbar() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-1.5" role="toolbar" aria-label="Accessibility controls">
+      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Accessibility controls">
         <button
           type="button"
           onClick={toggleTheme}
@@ -92,6 +94,16 @@ export function AccessibilityToolbar() {
         >
           <Contrast className="h-3.5 w-3.5" />
           <span>Contrast</span>
+        </button>
+        <button
+          type="button"
+          onClick={toggleReduceMotion}
+          aria-pressed={reduceMotion}
+          title="Reduce interface motion"
+          className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium ${reduceMotion ? "border-indigo-600 bg-indigo-600 text-white" : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"}`}
+        >
+          <Waves aria-hidden="true" className="h-3.5 w-3.5" />
+          <span>Reduce motion</span>
         </button>
         <button
           type="button"

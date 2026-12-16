@@ -5,6 +5,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.learning.weakness_engine import classify_topic_status
 from app.models.chunk import Chunk
 from app.models.document import Document
 from app.models.learning_progress import LearningProgress, RevisionPlan, RevisionPlanItem
@@ -61,6 +62,8 @@ async def build_and_save_sprint_plan(
     slot_minutes = user.preferred_session_minutes
 
     today = date.today()
+    if exam_date < today:
+        raise HTTPException(status_code=400, detail="Exam date must be today or in the future.")
     days_remaining = max(1, min((exam_date - today).days, MAX_SPRINT_DAYS))
     slots_per_day = max(1, int((effective_daily_hours * 60) // slot_minutes))
     total_slots = days_remaining * slots_per_day
@@ -93,18 +96,22 @@ async def build_and_save_sprint_plan(
     candidates: list[_TopicCandidate] = []
     for topic in topics:
         prog = progress_map.get(topic.id)
-        if prog is None or prog.total_attempts == 0:
+        status = classify_topic_status(
+            prog.total_attempts if prog is not None else 0,
+            prog.accuracy if prog is not None else 0.0,
+        )
+        if status == "untested":
             effective = UNSEEN_EFFECTIVE_ACCURACY
             is_weak = False
             priority = "medium"
-        elif prog.is_weak:
+        elif status == "weak":
             effective = prog.accuracy
             is_weak = True
             priority = "high"
         else:
             effective = prog.accuracy
             is_weak = False
-            priority = "low"
+            priority = "medium" if status == "needs_review" else "low"
 
         candidates.append(
             _TopicCandidate(
@@ -116,7 +123,7 @@ async def build_and_save_sprint_plan(
             )
         )
 
-    # Lowest effective score first: weak (<60%) -> unseen (55%) -> strong (>=60%)
+    # Weak topics lead; insufficient evidence is scheduled before strong topics.
     candidates.sort(key=lambda c: (0 if c.is_weak else 1, c.effective_score, c.topic_id))
 
     # Build ordered slot queue: weak topics get an extra reinforcement pass before strong topics

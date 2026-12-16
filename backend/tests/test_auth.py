@@ -78,7 +78,7 @@ def test_backend_env_file_is_independent_of_process_working_directory():
 
 
 @pytest.mark.asyncio
-async def test_readiness_reports_database_vector_and_key_statuses(monkeypatch):
+async def test_readiness_reports_database_vector_and_configured_provider_names(monkeypatch):
     class FakeResult:
         def scalar(self):
             return True
@@ -99,10 +99,21 @@ async def test_readiness_reports_database_vector_and_key_statuses(monkeypatch):
 
     monkeypatch.setattr("app.main.AsyncSessionLocal", lambda: fake_session_context())
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "configured-key")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "configured-fallback-key")
+    monkeypatch.setattr(settings, "AI_PRIMARY_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "AI_FALLBACK_PROVIDERS", "groq")
     response = await readiness()
     body = json.loads(response.body)
     assert response.status_code == 200
-    assert body == {"status": "ready", "components": {"database": "ok", "pgvector": "ok", "gemini": "ok"}}
+    assert body == {
+        "status": "ready",
+        "components": {
+            "database": "ok",
+            "pgvector": "ok",
+            "gemini": "ok",
+            "generation_providers": "gemini,groq",
+        },
+    }
 
 
 @pytest.mark.asyncio
@@ -123,8 +134,16 @@ async def test_readiness_returns_503_when_database_check_fails(monkeypatch):
 
     monkeypatch.setattr("app.main.AsyncSessionLocal", lambda: fake_session_context())
     monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
+    monkeypatch.setattr(settings, "GROQ_API_KEY", "")
+    monkeypatch.setattr(settings, "AI_PRIMARY_PROVIDER", "gemini")
+    monkeypatch.setattr(settings, "AI_FALLBACK_PROVIDERS", "groq")
     response = await readiness()
     body = json.loads(response.body)
     assert response.status_code == 503
     assert body["status"] == "not_ready"
-    assert body["components"] == {"database": "error", "pgvector": "error", "gemini": "missing"}
+    assert body["components"] == {
+        "database": "error",
+        "pgvector": "error",
+        "gemini": "missing",
+        "generation_providers": "missing",
+    }

@@ -1,3 +1,5 @@
+import logging
+
 import httpx
 import pytest
 from pydantic import BaseModel
@@ -89,12 +91,12 @@ async def test_openai_compatible_adapter_preserves_429_status(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_cooldown_fallback_never_calls_unconfigured_provider(monkeypatch):
+async def test_cooldown_fallback_never_calls_unconfigured_provider(monkeypatch, caplog):
     calls = []
 
     async def configured_provider(**_kwargs):
         calls.append("configured")
-        raise ValueError("provider unavailable")
+        raise ValueError("sensitive provider response body")
 
     async def missing_key_provider(**_kwargs):
         calls.append("missing-key")
@@ -117,10 +119,13 @@ async def test_cooldown_fallback_never_calls_unconfigured_provider(monkeypatch):
     monkeypatch.setattr(llm.settings, "LLM_MAX_ATTEMPTS", 1)
     monkeypatch.setattr(llm, "is_provider_cooling_down", lambda _name: True)
 
-    with pytest.raises(llm.AIProviderUnavailable):
-        await llm.generate_structured_with_metadata(
-            prompt="hello",
-            response_schema=SampleResponse,
-        )
+    with caplog.at_level(logging.WARNING, logger="app.ai.generation.llm"):
+        with pytest.raises(llm.AIProviderUnavailable) as error:
+            await llm.generate_structured_with_metadata(
+                prompt="hello",
+                response_schema=SampleResponse,
+            )
 
     assert calls == ["configured"]
+    assert "sensitive provider response body" not in caplog.text
+    assert "configured: ValueError" in (error.value.failure_summary or "")

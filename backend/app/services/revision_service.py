@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.learning.revision_planner import build_and_save_sprint_plan
+from app.learning.weakness_engine import is_weak_accuracy
 from app.models.chunk import Chunk
 from app.models.document import Document
 from app.models.learning_progress import LearningProgress, RevisionPlan, RevisionPlanItem
@@ -19,8 +20,12 @@ from app.schemas.learning import (
 
 
 async def _serialize_plan(db: AsyncSession, plan: RevisionPlan, user_id: int) -> SprintPlanResponse:
-    doc_res = await db.execute(select(Document).where(Document.id == plan.document_id))
-    doc = doc_res.scalar_one()
+    doc_res = await db.execute(
+        select(Document).where(Document.id == plan.document_id, Document.user_id == user_id)
+    )
+    doc = doc_res.scalar_one_or_none()
+    if doc is None:
+        raise HTTPException(status_code=404, detail="Sprint plan not found.")
 
     topics_res = await db.execute(select(Topic).where(Topic.document_id == plan.document_id))
     topic_map = {t.id: t.name for t in topics_res.scalars().all()}
@@ -61,7 +66,7 @@ async def _serialize_plan(db: AsyncSession, plan: RevisionPlan, user_id: int) ->
                 topic_id=item.topic_id,
                 topic_name=topic_map.get(item.topic_id, "General"),
                 accuracy=prog.accuracy if prog and prog.total_attempts > 0 else None,
-                is_weak=bool(prog.is_weak) if prog else False,
+                is_weak=(is_weak_accuracy(prog.accuracy, prog.total_attempts) if prog else False),
                 day_number=item.day_number,
                 scheduled_date=item.scheduled_date,
                 duration_minutes=item.duration_minutes,
@@ -117,6 +122,12 @@ async def get_latest_sprint_plan(
     user_id: int,
     document_id: int,
 ) -> SprintPlanResponse | None:
+    document_res = await db.execute(
+        select(Document.id).where(Document.id == document_id, Document.user_id == user_id)
+    )
+    if document_res.scalar_one_or_none() is None:
+        raise HTTPException(status_code=404, detail="Document not found.")
+
     res = await db.execute(
         select(RevisionPlan)
         .where(RevisionPlan.user_id == user_id, RevisionPlan.document_id == document_id)

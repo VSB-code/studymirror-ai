@@ -11,7 +11,7 @@ from sqlalchemy.orm import selectinload
 from app.ai.generation.llm import generate_structured
 from app.core.config import settings
 from app.learning.revision_planner import build_and_save_sprint_plan
-from app.learning.weakness_engine import update_topic_progress
+from app.learning.weakness_engine import is_weak_accuracy, update_topic_progress
 from app.models.chunk import Chunk
 from app.models.document import Document
 from app.models.learning_progress import LearningProgress, RevisionPlan
@@ -156,7 +156,8 @@ async def generate_quiz_for_document(
             select(LearningProgress.topic_id).where(
                 LearningProgress.user_id == user_id,
                 LearningProgress.document_id == doc.id,
-                LearningProgress.is_weak.is_(True),
+                LearningProgress.total_attempts >= settings.WEAKNESS_MIN_ATTEMPTS,
+                LearningProgress.accuracy < settings.WEAKNESS_ACCURACY_THRESHOLD,
             )
         )
         weak_topic_ids = set(weak_res.scalars().all())
@@ -298,6 +299,7 @@ async def submit_quiz_attempt(
         select(Quiz)
         .options(selectinload(Quiz.questions))
         .where(Quiz.id == payload.quiz_id, Quiz.user_id == user_id)
+        .with_for_update()
     )
     quiz = quiz_res.scalar_one_or_none()
     if not quiz:
@@ -305,6 +307,61 @@ async def submit_quiz_attempt(
 
     topic_res = await db.execute(select(Topic).where(Topic.document_id == quiz.document_id))
     topic_map = {t.id: t.name for t in topic_res.scalars().all()}
+
+    # A quiz is a single-use submission unit. A row lock serializes retries for the
+    # same quiz in PostgreSQL; returning the first saved result makes retries idempotent.
+    saved_attempt_res = await db.execute(
+        select(QuizAttempt)
+        .options(selectinload(QuizAttempt.answers))
+        .where(QuizAttempt.user_id == user_id, QuizAttempt.quiz_id == quiz.id)
+        .order_by(QuizAttempt.id.desc())
+        .limit(1)
+    )
+    saved_attempt = saved_attempt_res.scalar_one_or_none()
+    if saved_attempt is not None:
+        saved_answers = {answer.question_id: answer for answer in saved_attempt.answers}
+        graded_out = [
+            GradedQuestionOut(
+                question_id=question.id,
+                topic_id=question.topic_id,
+                topic_name=topic_map.get(question.topic_id, "General") if question.topic_id else "General",
+                selected_answer=saved_answers[question.id].selected_answer if question.id in saved_answers else "-",
+                correct_answer=question.correct_answer,
+                is_correct=saved_answers[question.id].is_correct if question.id in saved_answers else False,
+                explanation=question.explanation,
+                source_page=question.source_page,
+            )
+            for question in quiz.questions
+        ]
+        topic_ids = {question.topic_id for question in quiz.questions if question.topic_id is not None}
+        progress_res = await db.execute(
+            select(LearningProgress).where(
+                LearningProgress.user_id == user_id,
+                LearningProgress.topic_id.in_(topic_ids),
+            )
+        ) if topic_ids else None
+        current_progress = progress_res.scalars().all() if progress_res is not None else []
+        weak_topics = [
+            WeakTopicOut(
+                topic_id=progress.topic_id,
+                topic_name=topic_map.get(progress.topic_id, "General"),
+                accuracy=progress.accuracy,
+                total_attempts=progress.total_attempts,
+                is_weak=True,
+            )
+            for progress in current_progress
+            if is_weak_accuracy(progress.accuracy, progress.total_attempts)
+        ]
+        weak_topics.sort(key=lambda item: item.accuracy)
+        return QuizAttemptResponse(
+            attempt_id=saved_attempt.id,
+            quiz_id=quiz.id,
+            score=saved_attempt.score,
+            correct_count=saved_attempt.correct_count,
+            total_questions=saved_attempt.total_questions,
+            graded_questions=graded_out,
+            weak_topics=weak_topics,
+        )
 
     submitted_map = {a.question_id: a.selected_answer.upper() for a in payload.answers}
     if len(submitted_map) != len(payload.answers):
