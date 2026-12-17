@@ -37,6 +37,9 @@ build/
 # Logs
 *.log
 
+# Generated code dumps
+*_code_dump.txt
+
 # Database
 *.db
 *.sqlite
