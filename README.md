@@ -1,16 +1,89 @@
 # StudyMirror AI
 
-StudyMirror AI is a learning platform project with a Next.js frontend and a FastAPI backend. This repository includes the backend foundation for PostgreSQL/pgvector, authentication, document and learning data models, and API scaffolding.
+**A closed-loop diagnostic study platform that turns dense lecture PDFs into verified page-cited answers, weak-topic diagnostics, and an automatically adapting Exam Sprint.**
 
-## Backend setup
+[![Live App](https://img.shields.io/badge/App-Live%20Demo-blue)]([YOUR_VERCEL_URL])
+[![API Docs](https://img.shields.io/badge/FastAPI-OpenAPI%20Docs-009688)](http://localhost:8000/docs)
 
-Start the local PostgreSQL 16 database with pgvector from the repository root:
+---
+
+## Why StudyMirror AI?
+
+Students preparing for exams rarely lack notes—they suffer from the *illusion of competence*. Re-reading lecture PDFs hides which concepts fail under exam pressure, while standard "chat with PDF" tools answer one-off doubts without tracking mastery or guiding what to revise next.
+
+**StudyMirror AI** connects course material, grounded Q&A, diagnostics, and revision planning into one continuous **Diagnostic Study Loop**:
+
+1. **Upload PDFs & Topic Clustering** — Upload text-based course PDFs (up to 25 MB) for automatic chunking, versioned `pgvector` embeddings, and syllabus topic extraction.
+2. **Grounded Chat (`AI Buddy`)** — Ask syllabus doubts with Hybrid Reciprocal Rank Fusion (RRF) retrieval and verified `(Page X)` citations. Switch between **Learn**, **Solve**, **Real-Life**, and **Test** modes, toggle **Simplify**, or switch languages.
+3. **Diagnostic Quiz & Weakness Detection** — Generate PDF-grounded MCQs, track mastery across topics, automatically flag weak topics scoring below the configured threshold (default `<60%`), and launch **Drill weak topics only** sessions.
+4. **Adaptive Exam Sprint** — Build a personalized day-by-day revision schedule targeting weak topics and source pages first. Submitting a new quiz updates mastery and automatically regenerates the latest sprint for that PDF using your updated weak topics and study preferences.
+
+---
+
+## Built for Diverse Learners
+
+Every screen includes persistent accessibility and focus controls:
+
+- **Dyslexic-friendly typography** toggle
+- **Adjustable text scaling** (`A-` / `100%` / `A+`)
+- **Light, Dark, and High-Contrast themes**
+- **Focus mode** (distraction-free view) and **study timer**
+- **Simplify** toggle and **language switcher** inside Grounded Chat
+
+---
+
+## System Architecture
+
+```text
+[Next.js Frontend (Vercel / localhost:3000)]
+       │  REST + JWT Bearer Auth
+       ▼
+[FastAPI Async Backend (Render / localhost:8000)]
+  ├── Document Pipeline  ──► PDF Text Extraction + Topic Clustering + Versioned Embeddings
+  ├── Hybrid RAG Chat    ──► PostgreSQL/pgvector Search + Verified (Page X) Citations
+  ├── Diagnostic Engine  ──► Quiz Generation + Topic Classification (untested / needs_review / weak)
+  ├── Revision Engine    ──► Preference-Aware Exam Sprint (auto-updates on quiz submit)
+  └── AI Provider Router ──► Gemini (Default) ──► Configurable Fallbacks (Groq, OpenRouter, OpenAI, Anthropic, Mistral)
+```
+
+### Tech Stack
+
+| Layer | Technologies |
+| :--- | :--- |
+| **Frontend** | Next.js, React, TypeScript, accessible Light / Dark / High-Contrast UI |
+| **Backend** | Python 3.12, FastAPI, Async SQLAlchemy (`asyncpg`), Alembic |
+| **Database & Search** | PostgreSQL 16 + `pgvector`, Hybrid RRF retrieval, profile-versioned vectors |
+| **Auth & Security** | Bearer JWT (`PyJWT`), password hashing (`bcrypt`), explicit `CORS_ORIGINS` |
+| **AI & Failover** | Google Gemini (default generation + embeddings); optional fallbacks via Groq, OpenRouter, OpenAI, Anthropic, Mistral |
+| **Testing & Deploy** | `pytest`, Docker Compose (local DB), Render Blueprint (`render.yaml`), Vercel |
+
+---
+
+## Screenshots
+
+| Study Command Center | Grounded Chat |
+| :---: | :---: |
+| ![Dashboard](docs/screenshots/dashboard.png) | ![Grounded Chat](docs/screenshots/grounded-chat.png) |
+
+| Diagnostic Quiz & Weaknesses | Exam Sprint & Accessibility |
+| :---: | :---: |
+| ![Diagnostic Quiz](docs/screenshots/diagnostic-quiz.png) | ![Exam Sprint](docs/screenshots/exam-sprint.png) |
+
+---
+
+## Local Setup
+
+### 1. Start PostgreSQL 16 with `pgvector`
+
+From the repository root:
 
 ```powershell
 docker compose up -d db
 ```
 
-Create the backend environment and install its dependencies:
+### 2. Backend Setup
+
+Create a virtual environment, install dependencies, and initialize `backend/.env`:
 
 ```powershell
 cd backend
@@ -20,76 +93,29 @@ python -m pip install -r requirements.txt
 if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 ```
 
-On macOS or Linux, activate the environment with `source .venv/bin/activate` and create `.env` with `cp .env.example .env` only when it does not already exist.
+> **macOS / Linux:** Activate with `source .venv/bin/activate` and create `.env` with `cp .env.example .env` only if it does not already exist.
 
-For the local Compose database, set `DATABASE_URL` in `backend/.env` to:
+Set `DATABASE_URL` in `backend/.env` for the local Compose database (keep any existing values you rely on and set `JWT_SECRET` to a private random value before deployment):
 
 ```env
 DATABASE_URL=postgresql+asyncpg://postgres:password@localhost:5432/studymirror
 ```
 
-Keep any existing `.env` values you rely on and point `DATABASE_URL` at the database you intend to use. Set `JWT_SECRET` to a private random value before deployment. Gemini is the default generation and embedding provider. You can add `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, and `OPENROUTER_API_KEY` to enable generation fallbacks; leave unused keys blank. Provider keys stay in the backend environment. If a configured fallback is used, the retrieved PDF excerpts and question are sent to that provider too. Embedding vectors are tagged with a profile made from the model, dimensions, and `EMBEDDING_PROFILE_VERSION`; stale or unversioned vectors are excluded from vector search until reindexed.
+### 3. Apply Migrations & Run the API
 
-The generation provider order is controlled by `AI_PRIMARY_PROVIDER` and the comma-separated `AI_FALLBACK_PROVIDERS`. `AI_PROVIDER_TIMEOUT_SECONDS`, `AI_ORCHESTRATION_TIMEOUT_SECONDS`, `LLM_TIMEOUT_SECONDS`, and `LLM_MAX_ATTEMPTS` bound retries and failover. Chat responses include the provider, model, and token counts when available.
-
-Topic weakness classification is controlled by `WEAKNESS_ACCURACY_THRESHOLD` (default `60`) and `WEAKNESS_MIN_ATTEMPTS` (default `2`). Topics with no answers are `untested`; topics below the attempt minimum are `needs_review` and are excluded from weak-topic drills.
-
-Apply the versioned schema before starting the API or seeding demo data:
+The API does not create tables on startup. Apply the versioned Alembic schema before starting the server or seeding data:
 
 ```powershell
 alembic upgrade head
-python -m app.scripts.seed_demo
-```
-
-After upgrading a database that already contains document chunks, rebuild its unversioned vectors with `python -m app.scripts.reindex_embeddings`. This explicitly calls the configured Gemini embedding model and consumes embedding quota. It updates vectors in batches without deleting documents or chunks. Increment `EMBEDDING_PROFILE_VERSION` if the embedding input formatting changes.
-
-Alembic uses the async PostgreSQL URL from `backend/.env`, creates the `vector` extension, and adopts databases created by the earlier `create_all` bootstrap. The initial baseline migration is intentionally irreversible because it may be stamped onto a database that already contains student data. Do not run the demo seed against a database containing data you need to preserve; it adds the demo account and sample course material.
-
-Run the API from the `backend` directory:
-
-```powershell
 python -m uvicorn app.main:app --reload
 ```
 
-The API is available at `http://localhost:8000`; interactive documentation is at `http://localhost:8000/docs`.
+- API Base URL: `http://localhost:8000`
+- Interactive OpenAPI Docs: `http://localhost:8000/docs`
 
-## Implemented backend routes
+> **Optional Demo Seed (Disposable DB Only):** Run `python -m app.scripts.seed_demo` only against a disposable demo database—it adds a sample account, preset notes, quiz answers, and progress. Do not run it against a database with data you need to preserve. For a live workflow demo, register an account and upload a text-selectable 6–10 page DBMS or Computer Networks PDF directly through the UI.
 
-- `GET /health`: service health response.
-- `GET /health/ready`: database, pgvector, Gemini embedding-key, and configured generation-provider status; it reports provider names only, never credentials.
-- `POST /api/v1/auth/register`: create an account and return a bearer token.
-- `POST /api/v1/auth/login`: authenticate and return a bearer token.
-- `GET /api/v1/auth/me` and `PATCH /api/v1/auth/me/preferences`: read and update study pace, daily hours, and explanation style.
-- `POST /api/v1/documents/upload`: accept a PDF up to 25 MB and queue indexing.
-- `GET /api/v1/documents`: list the signed-in user's documents.
-- `GET /api/v1/documents/{id}` and `/topics`: retrieve document status and extracted topics.
-- `DELETE /api/v1/documents/{id}`: delete a document and its dependent data.
-- `POST /api/v1/chat/ask`: ask a question about a ready document and receive grounded citations.
-- `GET /api/v1/chat/history/{document_id}`: retrieve the latest conversation for that document.
-- `/api/v1/quiz/*`: generate, take, and review quizzes; set `weak_only=true` on quiz generation to drill only topics meeting the configured weakness threshold.
-- `GET /api/v1/analytics/weaknesses`: view topic statuses, tested-topic mastery, and topic coverage.
-- `GET /api/v1/analytics/activity/weekly`: view real quiz attempts, average score, and daily counts for the past seven UTC dates.
-- `/api/v1/revision/sprint*`: build and track a personalized revision schedule.
-
-Submitting a quiz updates mastery and, when a current sprint exists for that PDF, automatically creates a new latest schedule using the updated weak topics and the student’s current study preferences.
-
-The API no longer creates tables on startup. Run `alembic upgrade head` whenever installing or updating the backend schema.
-
-For backend tests, run `python -m pip install -r requirements-dev.txt` and then `python -m pytest` from `backend`. For frontend checks, run `npm.cmd run build` and `npm.cmd run lint` from `frontend` in PowerShell.
-
-## Deployment
-
-The root `render.yaml` defines the FastAPI service. Connect this repository to Render as a Blueprint and provide `DATABASE_URL`, `GEMINI_API_KEY`, and `CORS_ORIGINS` when prompted. Add any fallback provider keys in the Render backend environment if you want those fallbacks active. The build applies Alembic migrations before the service starts; `JWT_SECRET` is generated by Render. Set `CORS_ORIGINS` to the exact deployed frontend origin.
-
-The optional `python -m app.scripts.seed_demo` script creates a separate sample workspace with preset notes, quiz answers, and progress. Use it only with a disposable demo database; it is not a substitute for a real upload-to-quiz demonstration. For a real workflow demo, create an account and upload a text-selectable 6–10 page DBMS or Computer Networks PDF through the application.
-
-For Vercel, import the repository with the project root set to `frontend`. Next.js is detected automatically. Set `NEXT_PUBLIC_API_URL` to the Render API URL ending in `/api/v1`, then deploy. Once Vercel gives the frontend its public URL, set that origin in the Render `CORS_ORIGINS` value and redeploy the API.
-
-Keep `.env` files and deployment secrets out of commits. The checked-in `backend/.env.example` contains placeholders only.
-
-PDF extraction currently requires selectable text. Scanned PDFs need OCR before they can be indexed. Upload processing uses an in-process background task, so queued work is lost if the backend process stops before the task finishes.
-
-## Frontend setup
+### 4. Frontend Setup
 
 ```powershell
 cd frontend
@@ -97,13 +123,93 @@ npm install
 npm run dev
 ```
 
-The frontend runs at `http://localhost:3000`.
+- Frontend URL: `http://localhost:3000`
+- If needed, create `frontend/.env.local` from `frontend/.env.example` and set `NEXT_PUBLIC_API_URL` (e.g., `http://localhost:8000/api/v1`).
 
-If needed, create `frontend/.env.local` from `frontend/.env.example` and point `NEXT_PUBLIC_API_URL` at the backend API.
+---
 
-## Project structure
+## Configuration & Engineering Notes
 
-- `backend/`: FastAPI app, SQLAlchemy models, database setup, and API routes.
-- `frontend/`: Next.js application.
-- `storage/`: local file storage area.
-- `docs/`: architecture, API, and database notes.
+### AI Providers, Fallbacks & Timeouts
+- **Default provider:** Gemini handles both generation and embeddings by default.
+- **Failover providers:** Add `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `MISTRAL_API_KEY` in `backend/.env` to enable generation fallbacks (leave unused keys blank). Keys remain strictly in the backend environment; when a fallback is invoked, the retrieved PDF excerpts and user question are sent to that provider.
+- **Routing & limits:** Generation order is controlled by `AI_PRIMARY_PROVIDER` and comma-separated `AI_FALLBACK_PROVIDERS`. Retries and failover are bounded by `AI_PROVIDER_TIMEOUT_SECONDS`, `AI_ORCHESTRATION_TIMEOUT_SECONDS`, `LLM_TIMEOUT_SECONDS`, and `LLM_MAX_ATTEMPTS`. Chat responses include the provider, model, and token counts when available.
+
+### Embedding Profile Versioning & Reindexing
+- Embedding vectors are tagged with a profile built from the embedding model, dimensions, and `EMBEDDING_PROFILE_VERSION`. Stale or unversioned vectors are excluded from vector search until reindexed.
+- After upgrading an existing database with older chunks—or after incrementing `EMBEDDING_PROFILE_VERSION`—rebuild vectors in batches without deleting documents or chunks:
+  ```powershell
+  python -m app.scripts.reindex_embeddings
+  ```
+  *(Explicitly calls the configured Gemini embedding model and consumes embedding quota.)*
+
+### Weakness Classification Rules
+- Controlled by `WEAKNESS_ACCURACY_THRESHOLD` (default `60`) and `WEAKNESS_MIN_ATTEMPTS` (default `2`).
+- Topics with zero answers are marked `untested`; topics below `WEAKNESS_MIN_ATTEMPTS` are marked `needs_review` and excluded from weak-topic drills.
+
+### Alembic Migration Notes
+- Alembic reads the async PostgreSQL URL from `backend/.env`, enables the `vector` extension, and adopts databases originally created with `create_all`.
+- The initial baseline migration is intentionally irreversible because it may be stamped onto databases that already hold student data.
+
+---
+
+## Implemented Backend Routes
+
+| Endpoint | Purpose |
+| :--- | :--- |
+| `GET /health` | Basic service liveness response |
+| `GET /health/ready` | Readiness check for PostgreSQL, `pgvector`, Gemini embedding key, and configured generation providers (provider names only; never credentials) |
+| `POST /api/v1/auth/register` | Create a student account and return a bearer token |
+| `POST /api/v1/auth/login` | Authenticate and return a bearer token |
+| `GET /api/v1/auth/me` & `PATCH /api/v1/auth/me/preferences` | Read and update study pace, daily hours, and explanation style |
+| `POST /api/v1/documents/upload` | Upload a PDF (up to 25 MB) and queue indexing |
+| `GET /api/v1/documents` | List the signed-in user's documents |
+| `GET /api/v1/documents/{id}` & `/topics` | Retrieve document status and extracted topics |
+| `DELETE /api/v1/documents/{id}` | Delete a document and its dependent data |
+| `POST /api/v1/chat/ask` | Ask a question on a ready document and receive grounded citations |
+| `GET /api/v1/chat/history/{document_id}` | Retrieve the latest conversation for that document |
+| `/api/v1/quiz/*` | Generate, take, and review quizzes (`weak_only=true` drills only topics meeting the weakness threshold) |
+| `GET /api/v1/analytics/weaknesses` | View topic statuses, tested-topic mastery, and topic coverage |
+| `GET /api/v1/analytics/activity/weekly` | View quiz attempts, average score, and daily counts over the past 7 UTC dates |
+| `/api/v1/revision/sprint*` | Build, retrieve, and track a personalized revision schedule |
+
+---
+
+## Testing & Verification
+
+**Backend tests (`backend/`):**
+```powershell
+python -m pip install -r requirements-dev.txt
+python -m pytest
+```
+
+**Frontend build & lint (`frontend/` in PowerShell):**
+```powershell
+npm.cmd run build
+npm.cmd run lint
+```
+
+---
+
+## Deployment (Render + Vercel)
+
+1. **Backend on Render:** Connect the repository as a Blueprint using the root `render.yaml`. Provide `DATABASE_URL`, `GEMINI_API_KEY`, `CORS_ORIGINS`, and any optional fallback provider keys when prompted. Render generates `JWT_SECRET` automatically and runs `alembic upgrade head` during the build before startup.
+2. **Frontend on Vercel:** Import the repository with the project root set to `frontend` (Next.js is auto-detected). Set `NEXT_PUBLIC_API_URL` to your Render API URL ending in `/api/v1` and deploy.
+3. **Lock CORS:** Copy the final Vercel origin into Render's `CORS_ORIGINS` environment variable and redeploy the API.
+4. **Secrets hygiene:** Keep `.env` files and live keys out of commits. The checked-in `backend/.env.example` contains placeholders only.
+
+---
+
+## Known Limitations
+
+- **Text-selectable PDFs only:** Scanned or image-only PDFs require OCR before indexing.
+- **In-process upload queue:** Document indexing runs in an in-process background task, so queued jobs are lost if the backend process restarts before completion.
+
+---
+
+## Project Structure
+
+- `backend/` — FastAPI application, SQLAlchemy models, Alembic migrations, AI router, and API routes.
+- `frontend/` — Next.js web application and accessibility controls.
+- `storage/` — Local uploaded file storage area.
+- `docs/` — Architecture, API, database notes, and README screenshots.
