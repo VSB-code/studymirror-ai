@@ -1,3 +1,4 @@
+import json
 import logging
 from contextlib import asynccontextmanager
 
@@ -33,7 +34,18 @@ api_app.include_router(api_router)
 async def handle_ai_provider_unavailable(
     request: Request, exc: AIProviderUnavailable
 ) -> JSONResponse:
-    logger.warning("AI generation unavailable for %s %s: %r", request.method, request.url.path, exc)
+    route_template = getattr(request.scope.get("route"), "path", "unknown")
+    logger.warning(
+        "AI generation unavailable %s",
+        json.dumps(
+            {
+                "method": request.method,
+                "route": route_template,
+                "failure_summary": exc.failure_summary,
+            },
+            sort_keys=True,
+        ),
+    )
     detail = "AI generation is temporarily unavailable. Check provider settings or try again shortly."
     if exc.failure_summary:
         detail = f"{detail} {exc.failure_summary}"

@@ -48,7 +48,7 @@ async def hybrid_rrf_search(
         except SQLAlchemyError as exc:
             errors.append(exc)
             await db.rollback()
-            logger.exception("Vector retrieval failed for document %s", document_id)
+            logger.warning("Vector retrieval failed for a document; continuing with keyword search")
 
     # Copy the small fields used by RAG before another query can fail and roll back
     # the session, which would expire ORM-loaded Chunk instances.
@@ -64,7 +64,7 @@ async def hybrid_rrf_search(
     except SQLAlchemyError as exc:
         errors.append(exc)
         await db.rollback()
-        logger.exception("Keyword retrieval failed for document %s", document_id)
+        logger.warning("Keyword retrieval failed for a document")
 
     if errors and not vector_hits and not keyword_hits:
         raise RuntimeError("All available retrieval methods failed") from errors[-1]

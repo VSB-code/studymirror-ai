@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 from typing import TypeVar
 
@@ -6,10 +7,13 @@ from pydantic import BaseModel
 
 from app.ai.providers import anthropic, gemini, groq, mistral, openai, openrouter
 from app.ai.providers.base import ProviderResult
+from app.ai.providers.gemini_diagnostics import log_gemini_request_failure
 from app.ai.retry import (
     call_with_retry,
+    classify_provider_error,
     get_http_status_code,
     is_provider_cooling_down,
+    is_transient_error,
 )
 from app.core.config import settings
 
@@ -125,14 +129,23 @@ async def generate_structured_with_metadata(
                     raise
                 except Exception as exc:
                     http_status = get_http_status_code(exc)
-                    status_detail = f"HTTP {http_status}" if http_status else type(exc).__name__
+                    error_category = classify_provider_error(exc)
+                    status_detail = (
+                        f"HTTP {http_status} ({error_category})"
+                        if http_status
+                        else f"{type(exc).__name__} ({error_category})"
+                    )
                     safe_failures.append(f"{name}: {status_detail}")
                     logger.warning(
-                        "AI provider failed; trying next configured provider provider=%s model=%s error_type=%s http_status=%s",
-                        name,
-                        selected_model,
-                        type(exc).__name__,
-                        http_status,
+                        "AI provider attempt failed %s",
+                        json.dumps({
+                            "provider": name,
+                            "model": selected_model,
+                            "operation": "structured_generation",
+                            "error_type": type(exc).__name__,
+                            "error_category": error_category,
+                            "http_status": http_status,
+                        }, sort_keys=True),
                     )
     except TimeoutError as exc:
         logger.warning("AI provider orchestration exceeded its total deadline")
@@ -202,22 +215,36 @@ async def stream_text(
                 yielded_any = False
                 try:
                     async with asyncio.timeout(per_model_timeout):
-                        stream = await client.aio.models.generate_content_stream(
-                            model=candidate_model,
-                            contents=contents,
-                            config=types.GenerateContentConfig(
-                                system_instruction=system_instruction,
-                                temperature=temperature,
-                                max_output_tokens=max_output_tokens,
-                            ),
+                        request_config = types.GenerateContentConfig(
+                            system_instruction=system_instruction,
+                            temperature=temperature,
+                            max_output_tokens=max_output_tokens,
                         )
-                        iterator = stream.__aiter__()
-                        first_text: str | None = None
-                        async with asyncio.timeout(first_timeout):
-                            while first_text is None:
-                                chunk = await anext(iterator)
-                                if chunk.text:
-                                    first_text = chunk.text
+
+                        async def start_stream():
+                            stream = await client.aio.models.generate_content_stream(
+                                model=candidate_model,
+                                contents=contents,
+                                config=request_config,
+                            )
+                            iterator = stream.__aiter__()
+                            async with asyncio.timeout(first_timeout):
+                                while True:
+                                    chunk = await anext(iterator)
+                                    if chunk.text:
+                                        return iterator, chunk.text
+                            raise ValueError("Gemini returned no text in the response stream")
+
+                        try:
+                            iterator, first_text = await call_with_retry(
+                                start_stream,
+                                timeout_seconds=first_timeout + 0.1,
+                                max_attempts=min(2, settings.LLM_MAX_ATTEMPTS),
+                                operation_name="Gemini chat stream first token",
+                                provider_name="gemini",
+                            )
+                        except StopAsyncIteration as exc:
+                            raise ValueError("Gemini returned no text in the response stream") from exc
                         yielded_any = True
                         yield first_text
                         async for chunk in iterator:
@@ -230,9 +257,32 @@ async def stream_text(
                     raise
                 except Exception as exc:
                     last_exc = exc
+                    log_gemini_request_failure(
+                        exc,
+                        operation="streamGenerateContent",
+                        model=candidate_model,
+                        api_version=settings.GEMINI_API_VERSION,
+                        request_config={
+                            "response_mime_type": None,
+                            "response_schema": None,
+                            "temperature": temperature,
+                            "max_output_tokens": max_output_tokens,
+                            "has_system_instruction": bool(system_instruction),
+                            "has_tools": False,
+                            "stream": True,
+                        },
+                    )
 
                 # Retry the fast model only before any token has been delivered.
-                if yielded_any or idx >= len(candidates) - 1:
+                safe_empty_response = (
+                    isinstance(last_exc, ValueError)
+                    and str(last_exc) == "Gemini returned no text in the response stream"
+                )
+                if (
+                    yielded_any
+                    or not (is_transient_error(last_exc) or safe_empty_response)
+                    or idx >= len(candidates) - 1
+                ):
                     raise last_exc
                 logger.warning(
                     "Gemini model failed before first text; trying fallback model=%s error_type=%s",

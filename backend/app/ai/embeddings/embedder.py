@@ -6,6 +6,7 @@ from google.genai import types
 
 from app.ai.generation.llm import get_genai_client
 from app.ai.retry import call_with_retry
+from app.ai.providers.gemini_diagnostics import log_gemini_request_failure
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -46,16 +47,30 @@ async def _embed_single(
 ) -> list[float]:
     client = get_genai_client()
     config = types.EmbedContentConfig(output_dimensionality=settings.EMBEDDING_DIM)
-    response = await call_with_retry(
-        lambda: client.aio.models.embed_content(
+    try:
+        response = await call_with_retry(
+            lambda: client.aio.models.embed_content(
+                model=settings.GEMINI_EMBED_MODEL,
+                contents=text,
+                config=config,
+            ),
+            timeout_seconds=timeout_seconds or settings.EMBED_SINGLE_TIMEOUT_SECONDS,
+            max_attempts=max_attempts or settings.EMBED_MAX_ATTEMPTS,
+            operation_name="Gemini single-text embedding",
+        )
+    except Exception as exc:
+        log_gemini_request_failure(
+            exc,
+            operation="embedContent",
             model=settings.GEMINI_EMBED_MODEL,
-            contents=text,
-            config=config,
-        ),
-        timeout_seconds=timeout_seconds or settings.EMBED_SINGLE_TIMEOUT_SECONDS,
-        max_attempts=max_attempts or settings.EMBED_MAX_ATTEMPTS,
-        operation_name="Gemini single-text embedding",
-    )
+            api_version=settings.GEMINI_API_VERSION,
+            request_config={
+                "output_dimensionality": settings.EMBEDDING_DIM,
+                "input_count": 1,
+                "task_metadata_sent": False,
+            },
+        )
+        raise
     embeddings = response.embeddings or []
     if len(embeddings) != 1:
         raise RuntimeError("Gemini did not return exactly one embedding for one input")
@@ -67,16 +82,29 @@ async def _embed_many(texts: list[str]) -> list[list[float]]:
     config = types.EmbedContentConfig(output_dimensionality=settings.EMBEDDING_DIM)
     contents = [types.Content(parts=[types.Part.from_text(text=text)]) for text in texts]
 
-    response = await call_with_retry(
-        lambda: client.aio.models.embed_content(
+    try:
+        response = await call_with_retry(
+            lambda: client.aio.models.embed_content(
+                model=settings.GEMINI_EMBED_MODEL,
+                contents=contents,
+                config=config,
+            ),
+            timeout_seconds=settings.EMBED_BATCH_TIMEOUT_SECONDS,
+            max_attempts=settings.EMBED_MAX_ATTEMPTS,
+            operation_name="Gemini batch embedding",
+        )
+    except Exception as exc:
+        log_gemini_request_failure(
+            exc,
+            operation="embedContent",
             model=settings.GEMINI_EMBED_MODEL,
-            contents=contents,
-            config=config,
-        ),
-        timeout_seconds=settings.EMBED_BATCH_TIMEOUT_SECONDS,
-        max_attempts=settings.EMBED_MAX_ATTEMPTS,
-        operation_name="Gemini batch embedding",
-    )
+            api_version=settings.GEMINI_API_VERSION,
+            request_config={
+                "output_dimensionality": settings.EMBEDDING_DIM,
+                "input_count": len(texts),
+            },
+        )
+        raise
     embeddings = response.embeddings or []
     if len(embeddings) != len(texts):
         raise _BatchShapeError(

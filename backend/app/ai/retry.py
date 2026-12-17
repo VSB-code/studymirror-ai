@@ -58,13 +58,42 @@ def get_http_status_code(exc: Exception) -> int | None:
     return None
 
 
-def is_quota_or_rate_limit(exc: Exception) -> bool:
-    """429 / quota / resource-exhausted errors: do not retry the same provider."""
+def classify_provider_error(exc: Exception) -> str:
+    """Return a safe, stable category without exposing provider response text."""
     status = get_http_status_code(exc)
+    if status == 400:
+        return "invalid_request"
+    if status == 401:
+        return "authentication"
+    if status == 403:
+        return "permission"
+    if status == 404:
+        return "model_or_endpoint_not_found"
+    if status == 408:
+        return "timeout"
+    if status == 429:
+        return "rate_limited"
+    if status in {500, 502, 503, 504}:
+        return "temporary_provider_failure"
+    if isinstance(exc, (TimeoutError, httpx.TimeoutException)):
+        return "timeout"
+    if isinstance(exc, (httpx.TransportError, ConnectionError, OSError)):
+        return "network_failure"
+    if type(exc).__name__ in {"ValidationError", "JSONDecodeError"}:
+        return "invalid_model_output"
+    if isinstance(exc, ValueError):
+        return "invalid_request"
+    return "provider_error"
+
+
+def is_quota_or_rate_limit(exc: Exception) -> bool:
+    """Identify quota errors so exhausted providers can enter cooldown."""
+    status = get_http_status_code(exc)
+    if status is not None:
+        return status == 429
     message = str(exc).lower()
     return (
-        status == 429
-        or "429" in message
+        "429" in message
         or "resource_exhausted" in message
         or "quota" in message
         or "rate_limit" in message
@@ -73,12 +102,13 @@ def is_quota_or_rate_limit(exc: Exception) -> bool:
 
 
 def is_transient_error(exc: Exception) -> bool:
-    """Recognize common retryable API/network failures without retrying quota errors."""
+    """Identify timeouts, rate limits, and temporary provider/network failures."""
+    status = get_http_status_code(exc)
+    if status is not None:
+        return status in {408, 429, 500, 502, 503, 504}
+
     if is_quota_or_rate_limit(exc):
         return False
-
-    if get_http_status_code(exc) in {408, 500, 502, 503, 504}:
-        return True
 
     if isinstance(exc, (httpx.TransportError, TimeoutError, ConnectionError, OSError)):
         return True
@@ -117,8 +147,19 @@ async def call_with_retry(
             raise
         except Exception as exc:
             if is_quota_or_rate_limit(exc):
-                _cooldown_error(provider_name or operation_name, exc)
-                raise
+                if attempt + 1 >= max_attempts:
+                    _cooldown_error(provider_name or operation_name, exc)
+                    raise
+                delay = min(0.5 * (2**attempt) + random.uniform(0, 0.25), 2.0)
+                logger.warning(
+                    "%s hit HTTP 429 (attempt %s/%s); retrying once within the configured bound in %.2fs",
+                    operation_name,
+                    attempt + 1,
+                    max_attempts,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                continue
             if attempt + 1 >= max_attempts or not is_transient_error(exc):
                 raise
             delay = min(0.5 * (2**attempt) + random.uniform(0, 0.25), 2.0)

@@ -129,3 +129,49 @@ async def test_cooldown_fallback_never_calls_unconfigured_provider(monkeypatch, 
     assert calls == ["configured"]
     assert "sensitive provider response body" not in caplog.text
     assert "configured: ValueError" in (error.value.failure_summary or "")
+
+
+@pytest.mark.asyncio
+async def test_gemini_temporary_failure_uses_configured_fallback_and_preserves_both_attempts(monkeypatch):
+    attempts = {"gemini": 0, "fallback": 0}
+    request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/test")
+    response = httpx.Response(503, request=request)
+    provider_error = httpx.HTTPStatusError("temporary provider text", request=request, response=response)
+
+    async def gemini_provider(**_kwargs):
+        attempts["gemini"] += 1
+        raise provider_error
+
+    async def fallback_provider(**_kwargs):
+        attempts["fallback"] += 1
+        return ProviderResult(
+            value=SampleResponse(answer="valid fallback"),
+            provider="fallback",
+            model="fallback-model",
+        )
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(
+        llm,
+        "_PROVIDERS",
+        {
+            "gemini": (gemini_provider, lambda: "gemini-key", "gemini-model"),
+            "fallback": (fallback_provider, lambda: "fallback-key", "fallback-model"),
+        },
+    )
+    monkeypatch.setattr(llm.settings, "AI_PRIMARY_PROVIDER", "gemini")
+    monkeypatch.setattr(llm.settings, "AI_FALLBACK_PROVIDERS", "fallback")
+    monkeypatch.setattr(llm.settings, "LLM_MAX_ATTEMPTS", 2)
+    monkeypatch.setattr("app.ai.retry.asyncio.sleep", no_wait)
+    monkeypatch.setattr("app.ai.retry.random.uniform", lambda _a, _b: 0.0)
+
+    result = await llm.generate_structured_with_metadata(
+        prompt="synthetic",
+        response_schema=SampleResponse,
+    )
+
+    assert result.value.answer == "valid fallback"
+    assert result.provider == "fallback"
+    assert attempts == {"gemini": 2, "fallback": 1}

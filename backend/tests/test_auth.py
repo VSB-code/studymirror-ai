@@ -33,25 +33,27 @@ def test_protected_route_returns_401_without_bearer_token():
     assert response.status_code == 401
 
 
-def test_ai_provider_failure_returns_service_unavailable():
+def test_ai_provider_failure_returns_service_unavailable(caplog):
     assert api_app.exception_handlers[AIProviderUnavailable] is handle_ai_provider_unavailable
 
     test_app = FastAPI()
     test_app.add_exception_handler(AIProviderUnavailable, handle_ai_provider_unavailable)
 
-    @test_app.get("/ai")
-    async def fail_generation():
+    @test_app.get("/documents/{document_id}/quiz")
+    async def fail_generation(document_id: str):
         raise AIProviderUnavailable(
             "provider timed out",
             failure_summary="Provider results: Gemini: HTTP 429; Groq: HTTP 404",
         )
 
-    response = TestClient(test_app).get("/ai")
+    response = TestClient(test_app).get("/documents/private-document-id/quiz")
     assert response.status_code == 503
     assert response.json() == {
         "detail": "AI generation is temporarily unavailable. Check provider settings or try again shortly. "
         "Provider results: Gemini: HTTP 429; Groq: HTTP 404"
     }
+    assert "private-document-id" not in caplog.text
+    assert "/documents/{document_id}/quiz" in caplog.text
 
 
 def test_registration_and_login_schema_validation():

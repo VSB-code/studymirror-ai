@@ -6,6 +6,7 @@ from pydantic import BaseModel, Field
 from app.ai.embeddings.embedder import embed_texts
 from app.ai.generation.llm import generate_structured
 from app.ai.ingestion.chunker import ChunkPayload
+from app.ai.retry import classify_provider_error, get_http_status_code
 from app.core.config import settings
 
 logger = logging.getLogger(__name__)
@@ -140,7 +141,11 @@ async def extract_topics(document_title: str, chunks: list[ChunkPayload]) -> lis
         if topics:
             return topics
     except Exception as exc:
-        logger.warning("Topic extraction failed; using a General topic: %s", exc)
+        logger.warning(
+            "Topic extraction failed; using a General topic category=%s http_status=%s",
+            classify_provider_error(exc),
+            get_http_status_code(exc),
+        )
 
     return [_general_topic(document_title)]
 
@@ -171,7 +176,11 @@ async def assign_chunks_to_topics(
         if any(len(vector) != len(chunk_embeddings[0]) for vector in topic_embeddings):
             raise ValueError("Topic and chunk embeddings have different dimensions")
     except Exception as exc:
-        logger.warning("Topic vector assignment failed; assigning chunks to the first topic: %s", exc)
+        logger.warning(
+            "Topic vector assignment failed; assigning chunks to the first topic category=%s http_status=%s",
+            classify_provider_error(exc),
+            get_http_status_code(exc),
+        )
         return [0] * len(chunk_embeddings)
 
     assignments: list[int] = []

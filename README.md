@@ -132,6 +132,7 @@ npm run dev
 
 ### AI Providers, Fallbacks & Timeouts
 - **Default provider:** Gemini handles both generation and embeddings by default.
+- **Gemini request settings:** `google-genai` is pinned to the locally verified `2.34.0`; `GEMINI_API_VERSION` defaults to `v1beta`; chat, fast, and embedding model IDs are configurable with `GEMINI_CHAT_MODEL`, `GEMINI_FAST_MODEL`, and `GEMINI_EMBED_MODEL`. The backend logs the selected IDs and installed SDK version without logging credentials.
 - **Failover providers:** Add `GROQ_API_KEY`, `OPENROUTER_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, or `MISTRAL_API_KEY` in `backend/.env` to enable generation fallbacks (leave unused keys blank). Keys remain strictly in the backend environment; when a fallback is invoked, the retrieved PDF excerpts and user question are sent to that provider.
 - **Routing & limits:** Generation order is controlled by `AI_PRIMARY_PROVIDER` and comma-separated `AI_FALLBACK_PROVIDERS`. Retries and failover are bounded by `AI_PROVIDER_TIMEOUT_SECONDS`, `AI_ORCHESTRATION_TIMEOUT_SECONDS`, `LLM_TIMEOUT_SECONDS`, and `LLM_MAX_ATTEMPTS`. Chat responses include the provider, model, and token counts when available.
 

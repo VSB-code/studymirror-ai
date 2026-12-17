@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import httpx
 import pytest
 
 from app.ai.embeddings import embedder
@@ -11,7 +12,7 @@ from app.ai.generation.prompts import NOT_FOUND_MESSAGE, format_context_blocks
 from app.ai.ingestion.chunker import chunk_pages
 from app.ai.ingestion.pdf_parser import PageText, extract_pages_from_bytes
 from app.ai.rag_pipeline import extract_verified_citations
-from app.ai.retry import call_with_retry, is_transient_error
+from app.ai.retry import call_with_retry, classify_provider_error, is_transient_error
 from app.ai.retrieval.hybrid_search import ScoredChunk
 from app.ai.retrieval.reranker import filter_relevant_chunks, rerank_and_dedupe
 
@@ -125,7 +126,76 @@ def test_citations_are_verified_against_retrieved_chunks():
 def test_retry_classifier_recognizes_transient_timeouts_but_not_validation():
     assert is_transient_error(TimeoutError("provider timed out"))
     assert is_transient_error(SimpleNamespace(status_code=503))
+    assert is_transient_error(SimpleNamespace(status_code=429))
     assert not is_transient_error(ValueError("invalid request"))
+
+
+def test_provider_error_categories_distinguish_invalid_auth_model_and_temporary_failures():
+    assert classify_provider_error(SimpleNamespace(status_code=400)) == "invalid_request"
+    assert classify_provider_error(SimpleNamespace(status_code=401)) == "authentication"
+    assert classify_provider_error(SimpleNamespace(status_code=403)) == "permission"
+    assert classify_provider_error(SimpleNamespace(status_code=404)) == "model_or_endpoint_not_found"
+    assert classify_provider_error(SimpleNamespace(status_code=429)) == "rate_limited"
+    assert classify_provider_error(SimpleNamespace(status_code=503)) == "temporary_provider_failure"
+
+
+@pytest.mark.asyncio
+async def test_http_400_is_not_retried_even_when_message_contains_transient_words():
+    attempts = 0
+    request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/test")
+    response = httpx.Response(400, request=request)
+    error = httpx.HTTPStatusError(
+        "Invalid request; provider temporarily unavailable",
+        request=request,
+        response=response,
+    )
+
+    async def operation():
+        nonlocal attempts
+        attempts += 1
+        raise error
+
+    with pytest.raises(httpx.HTTPStatusError):
+        await call_with_retry(
+            operation,
+            timeout_seconds=1,
+            max_attempts=4,
+            operation_name="invalid request test",
+        )
+
+    assert attempts == 1
+
+
+@pytest.mark.asyncio
+async def test_http_429_gets_one_bounded_retry_before_success(monkeypatch):
+    attempts = 0
+
+    async def no_wait(_seconds):
+        return None
+
+    request = httpx.Request("POST", "https://generativelanguage.googleapis.com/v1beta/test")
+    response = httpx.Response(429, request=request)
+    error = httpx.HTTPStatusError("rate limited", request=request, response=response)
+
+    async def operation():
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            raise error
+        return "ready"
+
+    monkeypatch.setattr("app.ai.retry.asyncio.sleep", no_wait)
+    monkeypatch.setattr("app.ai.retry.random.uniform", lambda _a, _b: 0.0)
+    result = await call_with_retry(
+        operation,
+        timeout_seconds=1,
+        max_attempts=2,
+        operation_name="rate limit test",
+        provider_name="test-provider",
+    )
+
+    assert result == "ready"
+    assert attempts == 2
 
 
 def test_retrieval_and_answer_evaluation_metrics():

@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "StudyMirror AI"
     DATABASE_URL: str = "postgresql+asyncpg://postgres:password@localhost:5432/studymirror"
     GEMINI_API_KEY: str = ""
+    GEMINI_API_VERSION: str = "v1beta"
 
     # Optional generation providers. Embeddings stay on Gemini to preserve the
     # existing pgvector embedding space.

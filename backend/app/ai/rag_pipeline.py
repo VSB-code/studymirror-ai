@@ -7,6 +7,7 @@ from app.ai.generation.answer_generator import generate_grounded_answer
 from app.ai.generation.prompts import NOT_FOUND_MESSAGE
 from app.ai.retrieval.hybrid_search import hybrid_rrf_search
 from app.ai.retrieval.reranker import filter_relevant_chunks, rerank_and_dedupe
+from app.ai.retry import classify_provider_error, get_http_status_code
 
 logger = logging.getLogger(__name__)
 
@@ -20,9 +21,13 @@ async def run_rag_pipeline(
 ) -> tuple[str, list[dict], dict | None]:
     try:
         query_vector = await embed_query(question)
-    except Exception:
+    except Exception as exc:
         # Keyword retrieval still works when the embedding service is unavailable.
-        logger.exception("Query embedding failed; continuing with keyword retrieval")
+        logger.warning(
+            "Query embedding failed; continuing with keyword retrieval category=%s http_status=%s",
+            classify_provider_error(exc),
+            get_http_status_code(exc),
+        )
         query_vector = None
 
     candidates = await hybrid_rrf_search(
@@ -48,10 +53,14 @@ async def run_rag_pipeline(
             retrieved_chunks=top_chunks,
             simplify=simplify,
         )
-    except Exception:
+    except Exception as exc:
         # Return a clearly labeled, verbatim source excerpt instead of a blank/error
         # response when configured AI generation providers time out or are rate limited.
-        logger.exception("Answer generation failed; returning the highest-ranked excerpt")
+        logger.warning(
+            "Answer generation failed; returning the highest-ranked excerpt category=%s http_status=%s",
+            classify_provider_error(exc),
+            get_http_status_code(exc),
+        )
         best = top_chunks[0].chunk
         excerpt = best.content.strip()
         if len(excerpt) > 600:

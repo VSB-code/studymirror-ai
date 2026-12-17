@@ -1,3 +1,4 @@
+import logging
 import re
 
 from pydantic import BaseModel, Field
@@ -9,7 +10,10 @@ from app.ai.generation.prompts import (
     format_context_blocks,
 )
 from app.ai.retrieval.hybrid_search import ScoredChunk
+from app.ai.retry import classify_provider_error, get_http_status_code
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
 
 
 class GroundedAnswerSchema(BaseModel):
@@ -36,13 +40,21 @@ async def generate_grounded_answer(
 
     context = format_context_blocks(retrieved_chunks)
     prompt = f"CONTEXT:\n{context}\n\nSTUDENT QUESTION:\n{question}"
-    completion = await generate_structured_with_metadata(
-        prompt=prompt,
-        response_schema=GroundedAnswerSchema,
-        system_instruction=build_system_instruction(simplify=simplify),
-        model=settings.GEMINI_CHAT_MODEL,
-        temperature=0.1,
-    )
+    try:
+        completion = await generate_structured_with_metadata(
+            prompt=prompt,
+            response_schema=GroundedAnswerSchema,
+            system_instruction=build_system_instruction(simplify=simplify),
+            model=settings.GEMINI_CHAT_MODEL,
+            temperature=0.1,
+        )
+    except Exception as exc:
+        logger.warning(
+            "Grounded answer generation failed category=%s http_status=%s",
+            classify_provider_error(exc),
+            get_http_status_code(exc),
+        )
+        raise
     result = completion.value
     metadata = {
         "provider": completion.provider,
